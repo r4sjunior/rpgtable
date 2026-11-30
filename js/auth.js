@@ -29,9 +29,14 @@ function loadScript(src, attrs = {}) {
 
 const appearance = {
   variables: {
-    colorPrimary: '#e0a43a', colorBackground: '#1d2029', colorText: '#e9e6df',
-    colorTextSecondary: '#9a9cab', colorInputBackground: '#14161c', colorInputText: '#e9e6df',
-    colorNeutral: '#e9e6df', borderRadius: '10px', fontFamily: 'system-ui, "Segoe UI", Roboto, sans-serif',
+    colorPrimary: '#d9a441', colorBackground: '#181922', colorText: '#ece5d6',
+    colorTextSecondary: '#9b958a', colorInputBackground: '#0f1016', colorInputText: '#ece5d6',
+    colorNeutral: '#ece5d6', colorTextOnPrimaryBackground: '#22170a', borderRadius: '10px',
+    fontFamily: '"Alegreya Sans", system-ui, "Segoe UI", Roboto, sans-serif', fontSize: '15px',
+  },
+  elements: {
+    headerTitle: { fontFamily: 'Cinzel, Georgia, serif', letterSpacing: '.04em' },
+    cardBox: { boxShadow: '0 20px 60px rgba(0,0,0,.5)', border: '1px solid #3a3322' },
   },
 };
 
