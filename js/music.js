@@ -123,7 +123,8 @@ async function createPlayer(t, box, startAt, app) {
       time: () => P.yt.getCurrentTime?.() ?? 0,
       dur: () => P.yt.getDuration?.() || 0,
       play: () => P.yt.playVideo?.(), pause: () => P.yt.pauseVideo?.(),
-      seek: s => P.yt.seekTo?.(s, true), vol: v => P.yt.setVolume?.(v),
+      seek: s => P.yt.seekTo?.(s, true),
+      vol: v => { P.yt.setVolume?.(v); if (v > 0) P.yt.unMute?.(); else P.yt.mute?.(); },
       destroy: () => { try { P.yt.destroy(); } catch {} },
     });
   } else if (t.kind === 'sc') {
@@ -188,7 +189,7 @@ async function createPlayer(t, box, startAt, app) {
       audio: a,
       playing: () => !a.paused, time: () => a.currentTime, dur: () => a.duration || 0,
       play: () => a.play().catch(e => { if (e.name === 'NotAllowedError') P.blocked = true; }),
-      pause: () => a.pause(), seek: s => { a.currentTime = s; }, vol: v => { a.volume = v / 100; },
+      pause: () => a.pause(), seek: s => { a.currentTime = s; }, vol: v => { a.volume = v / 100; a.muted = v === 0; },
       destroy: () => { a.pause(); a.src = ''; },
     });
   } else if (t.kind === 'embed') {
@@ -375,6 +376,12 @@ export function initMusic(app) {
   const fmt = s => { s = Math.max(0, Math.floor(s || 0)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
   const who = cid => (S().players[cid] && S().players[cid].name) || '—';
 
+  // troca o ícone só quando ele muda (redesenhar a cada segundo faz cliques se perderem)
+  function setIcon(btn, name) {
+    if (btn.dataset.icon === name) return;
+    btn.dataset.icon = name;
+    btn.innerHTML = `<i data-lucide="${name}"></i>`;
+  }
   function renderMini() {
     const t = curTrack();
     mini.hidden = !t;
@@ -382,14 +389,15 @@ export function initMusic(app) {
     mini.classList.toggle('video', showVideo || ['embed', 'sp', 'link'].includes(t.kind));
     mini.querySelector('.mp-title').textContent = t.title;
     mini.querySelector('.mp-sub').textContent = (t.platform || PLATFORM[t.kind] || '') + ' · ' + who(t.by);
-    mini.querySelector('[data-m=toggle]').innerHTML = `<i data-lucide="${M().playing ? 'pause' : 'play'}"></i>`;
-    mini.querySelector('[data-m=mute]').innerHTML = `<i data-lucide="${muted ? 'volume-x' : 'volume-2'}"></i>`;
+    setIcon(mini.querySelector('[data-m=toggle]'), M().playing ? 'pause' : 'play');
+    setIcon(mini.querySelector('[data-m=mute]'), muted ? 'volume-x' : 'volume-2');
     mini.querySelector('[data-m=video]').hidden = !(t.kind === 'yt' || t.kind === 'sc');
     mini.querySelector('[data-m=video]').classList.toggle('on', showVideo);
     mini.querySelector('.mp-note').textContent = t.kind === 'embed' ? `Dê o play no player do ${t.platform}: essa plataforma não deixa sincronizar.`
       : t.kind === 'sp' ? 'Spotify: quem está logado no Spotify ouve a faixa inteira; os outros ouvem 30 s de prévia.'
       : t.kind === 'link' ? 'Essa plataforma não permite tocar dentro de outros sites.' : '';
-    mini.querySelector('[data-m=vol]').value = vol;
+    const vs = mini.querySelector('[data-m=vol]');
+    if (document.activeElement !== vs) vs.value = muted ? 0 : vol;
   }
   function renderProgress() {
     const bar = mini.querySelector('.mp-prog');
@@ -473,6 +481,7 @@ export function initMusic(app) {
     onOp() { renderTab(); renderMini(); sync(); },
     assetArrived() { if (!player && curTrack()) { loadingId = null; sync(); } },
     addUrl,
+    volInfo: () => !player ? 'sem player' : player.audio ? `audio volume=${player.audio.volume.toFixed(2)} muted=${player.audio.muted}` : player.yt ? `yt volume=${player.yt.getVolume?.()} muted=${player.yt.isMuted?.()}` : 'outro',
     debug: () => ({ loaded: loadedId, kind: player && player.kind, ready: !!(player && player.ready), playing: !!(player && player.ready && player.playing()), time: player && player.ready ? player.time() : null, expected: expected() }),
   };
 }
