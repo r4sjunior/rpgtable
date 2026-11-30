@@ -1,5 +1,5 @@
 // Mesa Livre: ponto de entrada. Liga lobby, rede, estado, tabuleiro e interface.
-import { Host, Client, randomCode } from './net.js';
+import { Host, Client, WsHost, WsClient, randomCode, setRealtime, wakeServer } from './net.js';
 import { applyOp, canDo, newCampaign, normalize, viewFor, chatVisible, journalVisible, uid } from './state.js';
 import { initCombat, resolveAttack, damageOps } from './combat.js';
 import { initMusic } from './music.js';
@@ -51,8 +51,30 @@ const app = {
   clockOffset: 0,
   applyDamage: id => { const m = S.chat.find(x => x.id === id); if (me.gm && m && m.attack && !m.attack.applied) damageOps(S, m).forEach(op => dispatch(op)); },
   discordSend: (p, now) => discordSend(p, now),
+  netMode: () => (host || client) && (host || client).mode,
 };
 window.mesa = app; // útil para depurar pelo console
+
+// ---------------- SERVIDOR DE TEMPO REAL (Render) ----------------
+// Começa a acordar o servidor assim que a página abre (no plano grátis ele dorme).
+const RT_DEFAULT = 'https://mesa-livre-realtime.onrender.com';
+let rtUrl = lsGet('ml.server', '') || '';
+const rtWake = (async () => {
+  if (!rtUrl) {
+    try { const c = await (await fetch('api/config', { cache: 'no-store' })).json(); rtUrl = c.realtimeUrl || ''; } catch {}
+  }
+  if (!rtUrl && location.protocol === 'https:') rtUrl = RT_DEFAULT;
+  if (!rtUrl || rtUrl === 'off') return false;
+  const ok = await wakeServer(rtUrl);
+  if (ok) setRealtime(rtUrl);
+  return ok;
+})();
+async function useServer() {
+  let done = false;
+  const t = setTimeout(() => { if (!done) lobbyStatus('Acordando o servidor… no plano grátis isso leva até 1 minuto na primeira vez.'); }, 2500);
+  const ok = await rtWake; done = true; clearTimeout(t);
+  return ok;
+}
 
 // ---------------- LOGIN (Clerk) ----------------
 try { await initAuth(); } catch (e) { console.warn('login indisponível', e); }
@@ -105,22 +127,24 @@ $('#lb-host').onclick = async () => {
   let code = $('#lb-resume').checked && lsGet('ml.hostCode', null);
   if (!code) code = randomCode();
   lsSet('ml.hostCode', code);
+  $('#lb-host').disabled = true;
   lobbyStatus('Abrindo a sala…');
-  startHost(code);
+  startHost(code, await useServer());
 };
 
-$('#lb-join').onclick = () => {
+$('#lb-join').onclick = async () => {
   if (!readIdentity()) return;
   const code = $('#lb-code').value.trim().toUpperCase();
   if (code.length !== 6) return lobbyStatus('O código tem 6 caracteres.');
   lobbyStatus('Procurando a sala…');
   $('#lb-join').disabled = true;
-  startClient(code);
+  startClient(code, await useServer());
 };
 
 // ---------------- MESTRE ----------------
-function startHost(code) {
-  host = new Host({
+function startHost(code, viaServer) {
+  const H = viaServer ? WsHost : Host;
+  host = new H({
     code,
     // com login ativo, só entra quem tem sessão válida no Clerk (conferida no servidor)
     verify: async hello => {
@@ -133,9 +157,8 @@ function startHost(code) {
     },
     onStatus: (lvl, txt) => {
       setNet(lvl, txt);
-      if (lvl === 'ok' && host.peer && S.players[me.cid] && S.players[me.cid].peer !== host.peer.id) applyLocal({ type: 'player.update', cid: me.cid, patch: { peer: host.peer.id } });
       if (lvl === 'ok' && $('#app').hidden) enterApp(code);
-      if (lvl === 'bad' && $('#app').hidden) { lobbyStatus(txt); lsSet('ml.hostCode', null); }
+      if (lvl === 'bad' && $('#app').hidden) { lobbyStatus(txt); lsSet('ml.hostCode', null); $('#lb-host').disabled = false; }
       if (lvl !== 'ok' && $('#app').hidden) lobbyStatus(txt);
     },
     onJoin: (cid, hello, conn) => {
@@ -172,6 +195,13 @@ function startHost(code) {
       }
     },
   });
+}
+
+// id do peer de voz do Mestre (muda se a conexão de voz reiniciar)
+function hookHostPeer() {
+  const set = id => { if (id && S.players[me.cid] && S.players[me.cid].peer !== id) dispatch({ type: 'player.update', cid: me.cid, patch: { peer: id } }); };
+  host.peer.on('open', set);
+  if (host.peer.id) set(host.peer.id);
 }
 
 // o Mestre confere e completa algumas ops antes de aplicar
@@ -250,9 +280,12 @@ function scheduleSave() {
 window.addEventListener('beforeunload', () => { if (me.gm && S) idbSet('campaign', S); });
 
 // ---------------- JOGADOR ----------------
-function startClient(code) {
-  client = new Client({
+function startClient(code, viaServer) {
+  const C = viaServer ? WsClient : Client;
+  client = new C({
     code,
+    // sala aberta sem servidor (P2P): tenta pelo caminho antigo
+    onNoRoom: () => startClient(code, false),
     hello: async () => ({ cid: me.cid, name: me.name, color: me.color, token: await sessionToken() }),
     onStatus: (lvl, txt) => setNet(lvl, txt),
     onFail: txt => {
@@ -438,9 +471,10 @@ function refreshModules(silent) {
 
 function setNet(lvl, txt) {
   const el = $('#net-status');
-  el.textContent = lvl === 'ok' ? (me.gm ? '● online' : '● conectado') : txt;
-  el.className = 'pill ' + (lvl === 'ok' ? 'ok' : 'bad');
-  el.title = txt;
+  const mode = (host || client) && (host || client).mode;
+  el.textContent = lvl === 'ok' ? (me.gm ? 'online' : 'conectado') : txt;
+  el.className = 'pill net ' + (lvl === 'ok' ? 'ok' : lvl === 'warn' ? 'warn' : 'bad');
+  el.title = txt + (mode ? ' · via ' + (mode === 'servidor' ? 'servidor próprio' : 'P2P direto') : '');
 }
 
 // ---------------- entrada na mesa ----------------
@@ -448,7 +482,8 @@ function enterApp(code) {
   $('#lobby').hidden = true;
   $('#app').hidden = false;
   document.body.classList.toggle('gm', me.gm);
-  $('#room-label').textContent = (me.gm ? '🧙 Sala ' : '🗡️ Sala ') + code;
+  $('#room-label').textContent = 'Sala ' + code;
+  $('#room-label').title = me.gm ? 'Você é o Mestre' : 'Você é jogador';
   history.replaceState(null, '', '?sala=' + code);
 
   if (authEnabled()) mountUserButton($('#user-btn'));
@@ -458,7 +493,7 @@ function enterApp(code) {
   combat = initCombat(app); app.combat = combat;
   music = initMusic(app); app.music = music;
   voice = initVoice(app); app.voice = voice;
-  if (me.gm) onlineList = [me.cid];
+  if (me.gm) { onlineList = [me.cid]; hookHostPeer(); }
   ui.refresh();
   refreshModules(true);
   board.centerView();

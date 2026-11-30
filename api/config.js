@@ -2,5 +2,5 @@
 module.exports = (req, res) => {
   const key = process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY || process.env.CLERK_PUBLISHABLE_KEY || '';
   res.setHeader('Cache-Control', 'public, max-age=60, s-maxage=300');
-  res.status(200).json({ clerkPublishableKey: key || null });
+  res.status(200).json({ clerkPublishableKey: key || null, realtimeUrl: process.env.REALTIME_URL || null });
 };

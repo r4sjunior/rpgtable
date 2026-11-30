@@ -1,0 +1,14 @@
+{
+  "name": "mesa-livre-realtime",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Servidor de tempo real da Mesa Livre (retransmissão das salas e sinalização da voz)",
+  "main": "index.js",
+  "scripts": { "start": "node index.js" },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "express": "^4.21.2",
+    "peer": "^1.0.2",
+    "ws": "^8.18.0"
+  }
+}

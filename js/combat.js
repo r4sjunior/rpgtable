@@ -87,7 +87,7 @@ export function initCombat(app) {
     const L = initSorted(I), cur = L[I.turn];
     const visible = L.filter(e => { const t = entryToken(e); return me.gm || !(t && t.hidden); });
     const missing = L.filter(e => e.value == null && isMine(e));
-    bar.innerHTML = `<span class="cb-round">⚔️ Rodada ${I.round}</span>
+    bar.innerHTML = `<span class="cb-round"><i data-lucide="swords"></i> Rodada ${I.round}</span>
       <div class="cb-order">${visible.map(e => {
         const t = entryToken(e), src = t && (t.img || (t.charId && S().chars[t.charId]?.img));
         const img = src && S().assets[src] ? `<img src="${S().assets[src]}" alt="">` : `<span>${esc((nameOf(e) || '?').slice(0, 2).toUpperCase())}</span>`;

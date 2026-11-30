@@ -1,0 +1,15 @@
+# Blueprint do Render: cria o servidor de tempo real da Mesa Livre (plano gratuito).
+# No Render: New → Blueprint → escolha este repositório.
+services:
+  - type: web
+    name: mesa-livre-realtime
+    runtime: node
+    plan: free
+    rootDir: server
+    buildCommand: npm install --omit=dev
+    startCommand: node index.js
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: ALLOWED_ORIGINS
+        value: https://rpgtable-tau.vercel.app,https://r4sjunior.github.io,http://localhost:3001,http://localhost:5179

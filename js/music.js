@@ -277,6 +277,7 @@ export function initMusic(app) {
       renderMini(); renderTab();
     }
     if (!player || !player.ready || !player.sync) return;
+    if (player.playing() || !M().playing) mini.classList.remove('blocked');
     const want = expected();
     if (M().playing) {
       if (!player.playing()) { player.seek(want); player.play(); setTimeout(checkBlocked, 2500); }
@@ -287,8 +288,10 @@ export function initMusic(app) {
     renderProgress();
   }
 
+  // só avisa se continuar parado depois de um tempo (evita alarme falso enquanto carrega)
   function checkBlocked() {
-    if (player && player.sync && M().playing && !player.playing()) mini.classList.add('blocked');
+    const still = () => player && player.sync && M().playing && !player.playing();
+    if (still()) setTimeout(() => { if (still()) mini.classList.add('blocked'); }, 3000);
   }
 
   function onEnded(id, err) {
@@ -379,8 +382,8 @@ export function initMusic(app) {
     mini.classList.toggle('video', showVideo || ['embed', 'sp', 'link'].includes(t.kind));
     mini.querySelector('.mp-title').textContent = t.title;
     mini.querySelector('.mp-sub').textContent = (t.platform || PLATFORM[t.kind] || '') + ' · ' + who(t.by);
-    mini.querySelector('[data-m=toggle]').textContent = M().playing ? '⏸' : '▶';
-    mini.querySelector('[data-m=mute]').textContent = muted ? '🔇' : '🔊';
+    mini.querySelector('[data-m=toggle]').innerHTML = `<i data-lucide="${M().playing ? 'pause' : 'play'}"></i>`;
+    mini.querySelector('[data-m=mute]').innerHTML = `<i data-lucide="${muted ? 'volume-x' : 'volume-2'}"></i>`;
     mini.querySelector('[data-m=video]').hidden = !(t.kind === 'yt' || t.kind === 'sc');
     mini.querySelector('[data-m=video]').classList.toggle('on', showVideo);
     mini.querySelector('.mp-note').textContent = t.kind === 'embed' ? `Dê o play no player do ${t.platform}: essa plataforma não deixa sincronizar.`

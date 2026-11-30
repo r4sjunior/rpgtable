@@ -334,7 +334,10 @@ export function initUI(app) {
     });
   });
   $('#chat-input').addEventListener('keydown', e => {
-    if (!pop.hidden && (e.key === 'Tab' || e.key === 'Enter')) { const b = pop.querySelector('button'); if (b) { e.preventDefault(); b.dispatchEvent(new MouseEvent('mousedown')); } }
+    const typed = (e.target.value.slice(0, e.target.selectionStart).match(/@([\wÀ-ÿ]*)$/) || [])[1];
+    const exact = typed && [...pop.querySelectorAll('button')].some(b => b.textContent.slice(1).toLowerCase() === typed.toLowerCase());
+    if (!pop.hidden && e.key === 'Enter' && exact) closeMention();
+    else if (!pop.hidden && (e.key === 'Tab' || e.key === 'Enter')) { const b = pop.querySelector('button'); if (b) { e.preventDefault(); b.dispatchEvent(new MouseEvent('mousedown')); } }
     if (e.key === 'Escape') { closeMention(); if (replyTo) { replyTo = null; renderReplyBar(); } }
     if (e.key === 'ArrowUp' && !e.target.value) {
       const last = [...S().chat].reverse().find(m => m.from === me.cid && m.kind === 'text' && m.text && inView(m));
@@ -368,7 +371,7 @@ export function initUI(app) {
     const body = openModal(`
       <div class="row" style="align-items:center">
         <label class="file-btn" style="flex:0;padding:0;border:0;background:none" title="Trocar retrato">
-          <img class="sheet-portrait" src="${assetSrc(c.img)}" alt="">${ed ? '<input type="file" accept="image/*" data-f="img">' : ''}
+          ${assetSrc(c.img) ? `<img class="sheet-portrait" src="${assetSrc(c.img)}" alt="">` : `<span class="sheet-portrait empty" title="${ed ? 'Escolher retrato' : ''}"><i data-lucide="user-round"></i></span>`}${ed ? '<input type="file" accept="image/*" data-f="img">' : ''}
         </label>
         <div style="flex:1">
           <input data-f="name" value="${esc(c.name)}" ${dis} style="font-size:20px;font-weight:700">
@@ -480,20 +483,20 @@ export function initUI(app) {
     panel.hidden = false;
     if (ids.length > 1) {
       panel.innerHTML = `<span class="tp-name">${ids.length} tokens selecionados</span>
-        ${me.gm ? '<button class="small" data-a="hideall">👁️ Ocultar/mostrar</button><button class="small" data-a="initall">⚔️ Iniciativa</button><button class="small danger" data-a="delall">🗑️</button>' : ''}`;
+        ${me.gm ? '<button class="small" data-a="hideall"><i data-lucide="eye"></i> Ocultar/mostrar</button><button class="small" data-a="initall"><i data-lucide="swords"></i> Iniciativa</button><button class="small danger" data-a="delall"><i data-lucide="trash-2"></i></button>' : ''}`;
     } else {
       const t = sc.tokens[ids[0]], v = tokenView(t), ctl = me.gm || ownsToken(t, me.cid);
       panel.innerHTML = `
         <span class="tp-name">${esc(v.name)}</span>
         ${ctl && v.hpMax > 0 ? `<button class="small" data-a="hp-">−</button><input class="num" type="number" data-a="hp" value="${v.hp}"><span class="hint">/ ${v.hpMax}</span><button class="small" data-a="hp+">+</button>` : ''}
-        ${ctl ? '<button class="small" data-a="conds" title="Condições">🏷️</button>' : ''}
-        ${v.ch && (me.gm || !v.ch.npc) ? '<button class="small" data-a="sheet" title="Ficha">📜</button>' : ''}
-        ${ctl ? '<button class="small" data-a="init" title="Rolar iniciativa">⚡</button><button class="small primary" data-a="attack" title="Atacar os alvos marcados">🗡️ Atacar</button>' : ''}
-        <button class="small ${isTarget(t.id) ? 'on' : ''}" data-a="target" title="Marcar como alvo (T)">🎯</button>
-        ${me.gm ? `<button class="small" data-a="hide" title="Ocultar dos jogadores">${t.hidden ? '🙈' : '👁️'}</button>
-          <button class="small" data-a="front" title="Trazer para frente">⬆️</button>
-          <button class="small" data-a="edit" title="Editar">✏️</button>
-          <button class="small danger" data-a="del" title="Apagar">🗑️</button>` : ''}`;
+        ${ctl ? '<button class="small" data-a="conds" title="Condições"><i data-lucide="tag"></i></button>' : ''}
+        ${v.ch && (me.gm || !v.ch.npc) ? '<button class="small" data-a="sheet" title="Ficha"><i data-lucide="scroll-text"></i></button>' : ''}
+        ${ctl ? '<button class="small" data-a="init" title="Rolar iniciativa"><i data-lucide="zap"></i></button><button class="small primary" data-a="attack" title="Atacar os alvos marcados"><i data-lucide="sword"></i> Atacar</button>' : ''}
+        <button class="small ${isTarget(t.id) ? 'on' : ''}" data-a="target" title="Marcar como alvo (T)"><i data-lucide="crosshair"></i></button>
+        ${me.gm ? `<button class="small" data-a="hide" title="Ocultar dos jogadores">${t.hidden ? '<i data-lucide="eye-off"></i>' : '<i data-lucide="eye"></i>'}</button>
+          <button class="small" data-a="front" title="Trazer para frente"><i data-lucide="arrow-up-to-line"></i></button>
+          <button class="small" data-a="edit" title="Editar"><i data-lucide="square-pen"></i></button>
+          <button class="small danger" data-a="del" title="Apagar"><i data-lucide="trash-2"></i></button>` : ''}`;
       const hpIn = $('[data-a=hp]', panel);
       if (hpIn) hpIn.onchange = () => {
         // aceita "-5" ou "+3" como dano/cura relativos
@@ -722,10 +725,10 @@ export function initUI(app) {
       <div class="item ${sc.id === S().activeScene ? 'active-scene' : ''} ${sc.id === app.sid() ? 'current' : ''}" data-id="${sc.id}">
         <span class="grow">${sc.id === S().activeScene ? '▶ ' : ''}${esc(sc.name)}</span>
         <span class="acts">
-          <button data-a="view" title="Editar/ver só para mim">👁️</button>
-          <button data-a="act" title="Levar os jogadores para esta cena">📢</button>
-          <button data-a="dup" title="Duplicar">⧉</button>
-          <button data-a="del" class="danger" title="Excluir">🗑️</button>
+          <button data-a="view" title="Editar/ver só para mim"><i data-lucide="eye"></i></button>
+          <button data-a="act" title="Levar os jogadores para esta cena"><i data-lucide="megaphone"></i></button>
+          <button data-a="dup" title="Duplicar"><i data-lucide="copy"></i></button>
+          <button data-a="del" class="danger" title="Excluir"><i data-lucide="trash-2"></i></button>
         </span></div>`).join('');
     $$('#scene-list .item').forEach(el => el.querySelectorAll('button').forEach(b => b.onclick = () => {
       const sid = el.dataset.id;
@@ -878,7 +881,11 @@ export function initUI(app) {
     const t = JSON.parse(localStorage.getItem('ml.turn') || 'null') || {};
     $('#cf-turn-url').value = t.url || ''; $('#cf-turn-user').value = t.user || ''; $('#cf-turn-pass').value = t.pass || '';
   } catch {}
+  $('#cf-server').value = lsGet('ml.server', '') || '';
+  const net = app.netMode && app.netMode();
+  $('#cf-net-info').textContent = net === 'servidor' ? 'Conectado pelo servidor de tempo real (mais estável).' : net === 'P2P' ? 'Conectado por conexão direta (P2P), sem servidor.' : '';
   $('#cf-save-turn').onclick = () => {
+    lsSet('ml.server', $('#cf-server').value.trim());
     lsSet('ml.turn', { url: $('#cf-turn-url').value.trim(), user: $('#cf-turn-user').value.trim(), pass: $('#cf-turn-pass').value });
     toast('Salvo. Vale para as próximas conexões; recarregue a página para aplicar agora.');
   };
@@ -918,7 +925,7 @@ export function initUI(app) {
   }
   function updateSceneLabel() {
     const sc = S().scenes[app.sid()];
-    $('#scene-label').textContent = sc ? '🗺️ ' + sc.name + (me.gm && app.sid() !== S().activeScene ? ' (só você)' : '') : '';
+    $('#scene-label').textContent = sc ? sc.name + (me.gm && app.sid() !== S().activeScene ? ' (só você)' : '') : '';
   }
 
   return { refresh, appendChat, updateMsg, markRolling, typing, toast, showHandout, renderTokenPanel, closeModal, updateSceneLabel };

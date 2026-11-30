@@ -253,11 +253,11 @@ export function initVoice(app) {
     if (ch) {
       const c = chans.find(x => x.id === ch);
       bar.innerHTML = `<div class="grow"><b class="ok">● Voz conectada</b><div class="hint">${esc(c ? c.name : '')} · ${calls.size + 1} na sala${gmMuted() ? ' · silenciado pelo Mestre' : ''}</div></div>
-        ${cfg.mode === 'ptt' ? `<button class="small v-ptt" title="Segure para falar (tecla ${keyName(cfg.key)})">🎙️ Falar</button>` : ''}
-        <button class="small ${muted || !mic ? 'off' : ''}" data-b="mute" title="${mic ? 'Ligar/desligar microfone' : 'Sem microfone'}">${muted || !mic ? '🔇' : '🎙️'}</button>
-        <button class="small ${deaf ? 'off' : ''}" data-b="deaf" title="Ensurdecer">${deaf ? '🙉' : '🎧'}</button>
-        <button class="small" data-b="cfg" title="Configurações de voz">⚙️</button>
-        <button class="small danger" data-b="leave" title="Desconectar">📞</button>`;
+        ${cfg.mode === 'ptt' ? `<button class="small v-ptt" title="Segure para falar (tecla ${keyName(cfg.key)})"><i data-lucide="mic"></i> Falar</button>` : ''}
+        <button class="small ${muted || !mic ? 'off' : ''}" data-b="mute" title="${mic ? 'Ligar/desligar microfone' : 'Sem microfone'}">${muted || !mic ? '<i data-lucide="mic-off"></i>' : '<i data-lucide="mic"></i>'}</button>
+        <button class="small ${deaf ? 'off' : ''}" data-b="deaf" title="Ensurdecer">${deaf ? '<i data-lucide="headphone-off"></i>' : '<i data-lucide="headphones"></i>'}</button>
+        <button class="small" data-b="cfg" title="Configurações de voz"><i data-lucide="settings"></i></button>
+        <button class="small danger" data-b="leave" title="Desconectar"><i data-lucide="phone-off"></i></button>`;
       bar.querySelector('[data-b=mute]').onclick = async () => { if (!mic) { await setMic(await getMic()); if (mic) setMute(false); return; } setMute(!muted); };
       bar.querySelector('[data-b=deaf]').onclick = () => setDeaf(!deaf);
       bar.querySelector('[data-b=leave]').onclick = () => leave();

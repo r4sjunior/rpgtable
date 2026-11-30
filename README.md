@@ -45,6 +45,18 @@ No site publicado na Vercel, é preciso entrar com uma conta (e-mail ou Google) 
 
 Variáveis na Vercel (criadas automaticamente por `vercel integration add clerk`): `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` e `CLERK_SECRET_KEY`. Para testar o login localmente, use `vercel dev`.
 
+## Servidor de tempo real (Render)
+
+Para a conexão não cair, a mesa usa um servidor próprio e gratuito no [Render](https://render.com), na pasta `server/`:
+
+- `/ws`: repassa as mensagens entre o Mestre e os jogadores. Sem NAT nem servidor público do PeerJS no caminho, a conexão fica bem mais estável. Se o servidor ou a aba do Mestre caírem, todo mundo reconecta sozinho na mesma sala.
+- `/peerjs`: sinalização própria para a voz (o áudio continua indo direto entre os navegadores).
+- O navegador do Mestre continua sendo a autoridade: o servidor só repassa e não guarda nada.
+
+**Publicar:** no Render, clique em **New → Blueprint** e escolha este repositório. O `render.yaml` cria o serviço `mesa-livre-realtime` no plano grátis. Se o endereço final não for `https://mesa-livre-realtime.onrender.com`, cadastre-o na Vercel na variável `REALTIME_URL`.
+
+No plano grátis, o servidor dorme depois de 15 minutos sem uso, e a primeira entrada pode levar até 1 minuto. O site já começa a acordá-lo assim que a página abre. Se o servidor não estiver disponível, a mesa usa a conexão direta (P2P) como antes.
+
 ## Funções na Vercel
 
 - `api/verify.js`: confere o login de quem entra na sala.

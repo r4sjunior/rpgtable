@@ -262,20 +262,47 @@ export function createBoard(canvas, app) {
     fctx.globalCompositeOperation = 'source-over';
   }
 
+  let floorPat = null;
+  function floorPattern() {
+    if (floorPat) return floorPat;
+    const c = document.createElement('canvas'); c.width = c.height = 256;
+    const g = c.getContext('2d'), d = g.createImageData(256, 256);
+    for (let i = 0; i < d.data.length; i += 4) {
+      const n = Math.random() * 14;
+      d.data[i] = 34 + n; d.data[i + 1] = 33 + n; d.data[i + 2] = 38 + n; d.data[i + 3] = 255;
+    }
+    g.putImageData(d, 0, 0);
+    // manchas suaves para parecer pedra
+    for (let k = 0; k < 26; k++) {
+      const x = Math.random() * 256, y = Math.random() * 256, r = 20 + Math.random() * 60;
+      const gr = g.createRadialGradient(x, y, 0, x, y, r);
+      gr.addColorStop(0, Math.random() < 0.5 ? 'rgba(0,0,0,.10)' : 'rgba(255,240,210,.035)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = gr;
+      for (const ox of [-256, 0, 256]) for (const oy of [-256, 0, 256]) { g.save(); g.translate(ox, oy); g.beginPath(); g.arc(x, y, r, 0, 7); g.fill(); g.restore(); }
+    }
+    floorPat = ctx.createPattern(c, 'repeat');
+    return floorPat;
+  }
+
   // ---------- render ----------
   function render() {
     const sc = scene();
     if (!sc) return;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = '#0c0d11';
+    ctx.fillStyle = '#08090c';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     worldTransform(ctx);
 
     // fundo
     const bg = img(sc.bg);
+    ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.8)'; ctx.shadowBlur = 40 * cam.z * dpr; ctx.fillStyle = '#1b1c22'; ctx.fillRect(0, 0, sc.w, sc.h); ctx.restore();
     if (bg) ctx.drawImage(bg, 0, 0, sc.w, sc.h);
     else {
-      ctx.fillStyle = '#2a2c33'; ctx.fillRect(0, 0, sc.w, sc.h);
+      // chão de pedra escura, sem imagem de mapa
+      ctx.fillStyle = floorPattern(); ctx.fillRect(0, 0, sc.w, sc.h);
+      const v = ctx.createRadialGradient(sc.w / 2, sc.h / 2, Math.min(sc.w, sc.h) * 0.2, sc.w / 2, sc.h / 2, Math.max(sc.w, sc.h) * 0.75);
+      v.addColorStop(0, 'rgba(217,164,65,.05)'); v.addColorStop(1, 'rgba(0,0,0,.45)');
+      ctx.fillStyle = v; ctx.fillRect(0, 0, sc.w, sc.h);
     }
 
     // grade
