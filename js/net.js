@@ -39,11 +39,8 @@ export async function wakeServer(url, ms = 75000) {
       const r = await fetch(h, { cache: 'no-store', signal: AbortSignal.timeout(15000) });
       if (r.ok && (await r.json()).ok) return true;
       if (r.status === 404 || r.status === 401 || r.status === 403) return false; // não existe: nem espera
-    } catch (e) {
-      // o navegador esconde respostas de outro site sem CORS: se o endereço respondeu, não é o nosso servidor
-      if (e.name !== 'TimeoutError') {
-        try { await fetch(h, { mode: 'no-cors', cache: 'no-store', signal: AbortSignal.timeout(15000) }); return false; } catch {}
-      }
+    } catch {
+      // enquanto acorda, o Render responde com uma página de espera (sem CORS): só tenta de novo
     }
     await new Promise(r => setTimeout(r, 2000));
   }

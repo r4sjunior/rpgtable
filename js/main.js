@@ -71,7 +71,14 @@ const rtWake = (async () => {
 async function useServer() {
   let done = false;
   const t = setTimeout(() => { if (!done) lobbyStatus('Acordando o servidor… no plano grátis isso leva até 1 minuto na primeira vez.'); }, 2500);
-  const ok = await rtWake; done = true; clearTimeout(t);
+  let ok = await rtWake;
+  // se a página ficou aberta e o servidor dormiu (ou falhou ao abrir), tenta acordar de novo agora
+  if (!ok && rtUrl && rtUrl !== 'off') {
+    lobbyStatus('Acordando o servidor… no plano grátis isso leva até 1 minuto.');
+    ok = await wakeServer(rtUrl, 70000);
+    if (ok) setRealtime(rtUrl);
+  }
+  done = true; clearTimeout(t);
   return ok;
 }
 
