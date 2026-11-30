@@ -4,6 +4,16 @@
 const CLERK_JS = '6'; // versão principal do @clerk/clerk-js
 const CLERK_UI = '1'; // versão principal do @clerk/ui
 const LOCALIZATIONS = 'https://cdn.jsdelivr.net/npm/@clerk/localizations@4.28.0/+esm';
+const APP_NAME = 'Mesa Livre';
+
+// troca o nome do app do Clerk pelo nome da mesa em todos os textos da tela de login
+function brand(obj) {
+  if (typeof obj === 'string') return obj.replaceAll('{{applicationName}}', APP_NAME);
+  if (!obj || typeof obj !== 'object') return obj;
+  const out = Array.isArray(obj) ? [] : {};
+  for (const k in obj) out[k] = brand(obj[k]);
+  return out;
+}
 
 let clerk = null;
 
@@ -42,7 +52,7 @@ export async function initAuth() {
   ]);
   clerk = window.Clerk;
   const ClerkUI = window.__internal_ClerkUICtor;
-  await clerk.load({ localization: loc && loc.ptBR, appearance, ...(ClerkUI ? { ui: { ClerkUI } } : {}) });
+  await clerk.load({ localization: brand((loc && loc.ptBR) || {}), appearance, ...(ClerkUI ? { ui: { ClerkUI } } : {}) });
   return clerk;
 }
 

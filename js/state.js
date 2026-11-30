@@ -27,9 +27,21 @@ export function newCampaign() {
     v: 2, name: 'Minha campanha', activeScene: sc.id,
     scenes: { [sc.id]: sc },
     chars: {}, journal: {}, assets: {}, players: {},
-    initiative: { list: [], turn: 0, round: 1 },
+    initiative: { list: [], turn: 0, round: 1, active: false, autoDamage: true },
     chat: [],
+    channels: [{ id: 'mesa', name: 'mesa' }, { id: 'off', name: 'fora-do-jogo' }],
+    voiceChannels: [{ id: 'v1', name: 'Mesa' }, { id: 'v2', name: 'Conversa paralela' }],
+    music: { queue: [], cur: null, playing: false, pos: 0, at: 0, loop: true, djAll: true },
   };
+}
+
+// completa campanhas salvas em versões antigas
+export function normalize(S) {
+  const d = newCampaign();
+  for (const k of ['channels', 'voiceChannels', 'music', 'chars', 'journal', 'assets', 'players']) if (!S[k]) S[k] = d[k];
+  S.initiative = { ...d.initiative, ...(S.initiative || {}) };
+  S.music = { ...d.music, ...S.music, queue: S.music.queue || [] };
+  return S;
 }
 
 export function newChar(owner = null) {
@@ -37,7 +49,7 @@ export function newChar(owner = null) {
     id: uid('ch'), name: 'Novo personagem', owner, img: null, concept: '', level: 1,
     hp: 10, hpMax: 10, ac: 10, speed: 9, npc: false,
     attrs: { FOR: 10, DES: 10, CON: 10, INT: 10, SAB: 10, CAR: 10 },
-    rolls: [{ name: 'Ataque', formula: '1d20+3' }, { name: 'Dano', formula: '1d8+1' }],
+    rolls: [{ name: 'Espada', formula: '1d20+3', dmg: '1d8+1' }, { name: 'Percepção', formula: '1d20+1' }],
     skills: '', inventory: '', notes: '',
   };
 }
@@ -87,6 +99,30 @@ export function applyOp(S, op) {
 
     case 'chat.add': S.chat.push(op.msg); if (S.chat.length > MAX_CHAT) S.chat.splice(0, S.chat.length - MAX_CHAT); break;
     case 'chat.clear': S.chat = []; break;
+    case 'chat.edit': { const m = findMsg(S, op.id); if (m) { m.text = String(op.text).slice(0, 2000); m.edited = true; } break; }
+    case 'chat.delete': S.chat = S.chat.filter(m => m.id !== op.id); break;
+    case 'chat.react': {
+      const m = findMsg(S, op.id); if (!m) break;
+      const r = m.reacts || (m.reacts = {}), L = r[op.emoji] || [];
+      r[op.emoji] = op.on ? [...new Set([...L, op.cid])] : L.filter(c => c !== op.cid);
+      if (!r[op.emoji].length) delete r[op.emoji];
+      break;
+    }
+    case 'chat.patch': { const m = findMsg(S, op.id); if (m) deepAssign(m, op.patch); break; }
+    case 'channel.add': if (!S.channels.find(c => c.id === op.ch.id)) S.channels.push(op.ch); break;
+    case 'channel.remove': if (op.id !== 'mesa') { S.channels = S.channels.filter(c => c.id !== op.id); S.chat = S.chat.filter(m => m.ch !== op.id); } break;
+    case 'vchan.add': if (!S.voiceChannels.find(c => c.id === op.ch.id)) S.voiceChannels.push(op.ch); break;
+    case 'vchan.remove': S.voiceChannels = S.voiceChannels.filter(c => c.id !== op.id); break;
+
+    case 'music.add': if (S.music.queue.length < 300) { S.music.queue.push(...[].concat(op.track)); if (!S.music.cur) S.music.cur = S.music.queue[0].id; } break;
+    case 'music.remove': {
+      const Q = S.music.queue, i = Q.findIndex(t => t.id === op.id); if (i < 0) break;
+      Q.splice(i, 1);
+      if (S.music.cur === op.id) { const n = Q[i] || Q[0]; Object.assign(S.music, { cur: n ? n.id : null, pos: 0, at: op.at || 0, playing: !!n && S.music.playing }); }
+      break;
+    }
+    case 'music.clear': Object.assign(S.music, { queue: [], cur: null, playing: false, pos: 0 }); break;
+    case 'music.set': Object.assign(S.music, pick(op.patch, ['cur', 'playing', 'pos', 'at', 'loop', 'djAll'])); break;
 
     case 'char.add': S.chars[op.char.id] = op.char; break;
     case 'char.update': if (S.chars[op.id]) deepAssign(S.chars[op.id], op.patch); break;
@@ -97,6 +133,12 @@ export function applyOp(S, op) {
     case 'journal.remove': delete S.journal[op.id]; break;
 
     case 'init.set': S.initiative = op.init; break;
+    case 'init.next': {
+      const I = S.initiative, n = I.list.length; if (!n) break;
+      I.turn = (I.turn || 0) + 1;
+      if (I.turn >= n) { I.turn = 0; I.round = (I.round || 1) + 1; }
+      break;
+    }
     case 'init.upsert': {
       const L = S.initiative.list, i = L.findIndex(e => e.tokenId === op.entry.tokenId);
       if (i >= 0) L[i] = { ...L[i], ...op.entry }; else L.push(op.entry);
@@ -108,6 +150,10 @@ export function applyOp(S, op) {
   }
   return S;
 }
+
+function findMsg(S, id) { return S.chat.find(m => m.id === id); }
+export const initSorted = I => [...I.list].sort((a, b) => (b.value ?? -99) - (a.value ?? -99));
+export const currentTurn = S => { const I = S.initiative; return I && I.list.length ? initSorted(I)[I.turn] || null : null; };
 
 function mergeScene(sc, patch) {
   for (const k in patch) {
@@ -143,12 +189,21 @@ export function canDo(S, op, cid) {
     case 'draw.clear': return op.author === cid;
     case 'tpl.add': return op.t && op.t.author === cid;
     case 'tpl.remove': return sc && sc.templates[op.id] && sc.templates[op.id].author === cid;
-    case 'chat.add': return op.msg && op.msg.from === cid;
+    case 'chat.add': return op.msg && op.msg.from === cid && String(op.msg.text || '').length <= 2000 && op.msg.kind !== 'system-gm'
+      && (!op.msg.ch || S.channels.some(c => c.id === op.msg.ch));
+    case 'chat.edit': { const m = findMsg(S, op.id); return !!m && m.from === cid && (m.kind === 'text' || m.kind === 'emote'); }
+    case 'chat.delete': { const m = findMsg(S, op.id); return !!m && m.from === cid; }
+    case 'chat.react': { const m = findMsg(S, op.id); return !!m && op.cid === cid && typeof op.emoji === 'string' && op.emoji.length <= 8 && chatVisible(m, cid, false); }
+    case 'music.add': return [].concat(op.track).every(t => t && t.by === cid && typeof t.src === 'string' && t.src.length < 2000);
+    case 'music.remove': { const t = S.music.queue.find(x => x.id === op.id); return !!t && (t.by === cid || S.music.djAll); }
+    case 'music.set': return S.music.djAll && onlyKeys(op.patch, ['cur', 'playing', 'pos', 'at']);
+    case 'init.next': { const e = currentTurn(S); const t = e && S.scenes[e.sid] && S.scenes[e.sid].tokens[e.tokenId]; return !!t && ownsToken(t, cid); }
     case 'char.add': return op.char && op.char.owner === cid && !op.char.npc;
     case 'char.update': return S.chars[op.id] && S.chars[op.id].owner === cid && !('owner' in op.patch) && !('npc' in op.patch);
     case 'char.remove': return S.chars[op.id] && S.chars[op.id].owner === cid;
-    case 'asset.add': return typeof op.data === 'string' && op.data.length < 6_000_000;
-    case 'player.update': return op.cid === cid && onlyKeys(op.patch, ['name', 'color']);
+    case 'asset.add': return typeof op.data === 'string' && op.data.length < 12_000_000;
+    case 'player.update': return op.cid === cid && onlyKeys(op.patch, ['name', 'color', 'targets', 'voice'])
+      && (!op.patch.targets || (Array.isArray(op.patch.targets) && op.patch.targets.length <= 20));
     case 'init.upsert': {
       for (const s of Object.values(S.scenes)) if (s.tokens[op.entry.tokenId]) return ownsToken(s.tokens[op.entry.tokenId], cid);
       return false;

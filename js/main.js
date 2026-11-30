@@ -1,6 +1,11 @@
 // Mesa Livre: ponto de entrada. Liga lobby, rede, estado, tabuleiro e interface.
 import { Host, Client, randomCode } from './net.js';
-import { applyOp, canDo, newCampaign, viewFor, chatVisible, journalVisible, uid } from './state.js';
+import { applyOp, canDo, newCampaign, normalize, viewFor, chatVisible, journalVisible, uid } from './state.js';
+import { initCombat, resolveAttack, damageOps } from './combat.js';
+import { initMusic } from './music.js';
+import { initVoice } from './voice.js';
+import { throwDice, diceWanted } from './dice3d.js';
+import { describeRoll } from './dice.js';
 import { idbGet, idbSet, lsGet, lsSet } from './store.js';
 import { createBoard } from './board.js';
 import { initUI, $, $$ } from './ui.js';
@@ -15,7 +20,7 @@ const me = {
 };
 lsSet('ml.cid', me.cid);
 
-let S = null, host = null, client = null, board = null, ui = null;
+let S = null, host = null, client = null, board = null, ui = null, music = null, voice = null, combat = null;
 let viewSid = null;
 let onlineList = [];
 
@@ -42,6 +47,10 @@ const app = {
     ui.refresh('scenes');
   },
   dispatch, fx,
+  peer: () => (host ? host.peer : client ? client.peer : null),
+  clockOffset: 0,
+  applyDamage: id => { const m = S.chat.find(x => x.id === id); if (me.gm && m && m.attack && !m.attack.applied) damageOps(S, m).forEach(op => dispatch(op)); },
+  discordSend: (p, now) => discordSend(p, now),
 };
 window.mesa = app; // útil para depurar pelo console
 
@@ -88,7 +97,8 @@ $('#lb-host').onclick = async () => {
   if (!readIdentity()) return;
   me.gm = true;
   let saved = $('#lb-resume').checked ? await idbGet('campaign') : null;
-  S = saved && saved.scenes ? saved : newCampaign();
+  S = normalize(saved && saved.scenes ? saved : newCampaign());
+  for (const p of Object.values(S.players)) { p.voice = null; p.targets = []; p.peer = null; }
   S.gmCid = me.cid;
   S.players[me.cid] = { name: me.name, color: me.color, gm: true, image: me.image || null };
   S.authRequired = authEnabled();
@@ -123,42 +133,75 @@ function startHost(code) {
     },
     onStatus: (lvl, txt) => {
       setNet(lvl, txt);
+      if (lvl === 'ok' && host.peer && S.players[me.cid] && S.players[me.cid].peer !== host.peer.id) applyLocal({ type: 'player.update', cid: me.cid, patch: { peer: host.peer.id } });
       if (lvl === 'ok' && $('#app').hidden) enterApp(code);
       if (lvl === 'bad' && $('#app').hidden) { lobbyStatus(txt); lsSet('ml.hostCode', null); }
       if (lvl !== 'ok' && $('#app').hidden) lobbyStatus(txt);
     },
-    onJoin: (cid, hello) => {
+    onJoin: (cid, hello, conn) => {
       const isNew = !S.players[cid];
       const name = String(hello.name || 'Jogador').slice(0, 24), color = /^#[0-9a-f]{6}$/i.test(hello.color) ? hello.color : '#3fa7a0';
-      applyLocal({ type: 'player.update', cid, patch: { name, color, gm: false, image: hello.image || null } });
+      const joinPatch = { name, color, gm: false, image: hello.image || null, peer: conn.peer, voice: null, targets: [] };
+      applyLocal({ type: 'player.update', cid, patch: joinPatch });
       host.send(cid, { t: 'welcome', state: viewFor(S, cid), you: cid });
       // imagens em mensagens separadas (a biblioteca fatia as grandes)
       for (const [id, data] of Object.entries(S.assets)) host.send(cid, { t: 'op', op: { type: 'asset.add', id, data } });
-      broadcastOp({ type: 'player.update', cid, patch: { name, color, gm: false, image: hello.image || null } }, cid);
+      broadcastOp({ type: 'player.update', cid, patch: joinPatch }, cid);
       updateOnline();
       postSystem(`${name} ${isNew ? 'chegou à mesa' : 'voltou'} 👋`);
     },
     onLeave: cid => {
+      if (S.players[cid] && S.players[cid].voice) dispatch({ type: 'player.update', cid, patch: { voice: null } });
       updateOnline();
       const p = S.players[cid];
       if (p) postSystem(`${p.name} saiu.`);
     },
     onMessage: (cid, d) => {
+      if (d.t === 'ping') { host.send(cid, { t: 'pong', c: d.c, h: Date.now() }); return; }
       if (d.t === 'op' && d.op) {
         if (canDo(S, d.op, cid)) {
-          applyLocal(d.op);
-          broadcastOp(d.op, cid);
+          hostApply(sanitize(d.op, cid), cid);
         } else {
           host.send(cid, { t: 'resync', state: viewFor(S, cid) });
         }
       } else if (d.t === 'fx' && d.fx) {
         const fx = { ...d.fx, cid };
         if (fx.kind === 'handout' || (fx.pull && cid !== me.cid)) return; // só o Mestre faz isso
-        board.handleFx(fx);
+        onFx(fx);
         host.broadcast({ t: 'fx', fx }, cid);
       }
     },
   });
+}
+
+// o Mestre confere e completa algumas ops antes de aplicar
+function sanitize(op, cid) {
+  if (op.type === 'player.update' && op.patch.voice !== undefined) {
+    const prev = (S.players[op.cid] && S.players[op.cid].voice) || {};
+    const v = op.patch.voice;
+    const gmMuted = cid === me.cid && me.gm ? !!(v && v.gmMuted) : !!prev.gmMuted;
+    op = { ...op, patch: { ...op.patch, voice: v ? { ch: v.ch || null, muted: !!v.muted, deaf: !!v.deaf, gmMuted } : null } };
+  }
+  if (op.type === 'music.set' && 'at' in op.patch) op = { ...op, patch: { ...op.patch, at: Date.now() } };
+  if (op.type === 'music.remove') op = { ...op, at: Date.now() };
+  return op;
+}
+
+// aplica no Mestre e repassa; ataques são resolvidos aqui (o Mestre conhece a defesa de todos)
+function hostApply(op, from) {
+  if (op.type === 'chat.add' && op.msg.attack) {
+    op = { ...op, msg: resolveAttack(S, JSON.parse(JSON.stringify(op.msg))) };
+    applyLocal(op);
+    broadcastOp(op, null);
+    const a = op.msg.attack;
+    if (S.initiative.autoDamage !== false && a.dmg && a.hits) {
+      const delay = diceWanted(S) ? 4200 : 300;
+      setTimeout(() => { const m = S.chat.find(x => x.id === op.msg.id); if (m && !m.attack.applied) damageOps(S, m).forEach(o => dispatch(o)); }, delay);
+    }
+    return;
+  }
+  applyLocal(op);
+  broadcastOp(op, from);
 }
 
 function postSystem(text) {
@@ -177,6 +220,11 @@ function broadcastOp(op, except) {
   for (const cid of host.online()) {
     if (cid === except && !['state.replace'].includes(op.type)) continue;
     if (op.type === 'chat.add') { if (chatVisible(op.msg, cid, false)) host.send(cid, { t: 'op', op }); continue; }
+    if (['chat.edit', 'chat.delete', 'chat.react', 'chat.patch'].includes(op.type)) {
+      const m = S.chat.find(x => x.id === op.id);
+      if (!m || chatVisible(m, cid, false)) host.send(cid, { t: 'op', op });
+      continue;
+    }
     if (op.type.startsWith('journal.')) {
       const j = {};
       for (const k in S.journal) if (journalVisible(S.journal[k], cid, false)) j[k] = S.journal[k];
@@ -215,27 +263,41 @@ function startClient(code) {
       if (!d || typeof d !== 'object') return;
       switch (d.t) {
         case 'welcome':
-          S = d.state;
+          S = normalize(d.state);
+          syncClock();
           if ($('#app').hidden) enterApp(code);
-          else { board.resetCaches(); ui.refresh(); board.centerView(); }
+          else { board.resetCaches(); ui.refresh(); refreshModules(true); board.centerView(); }
           break;
         case 'resync': {
           const assets = S ? S.assets : {};
-          S = { ...d.state, assets: { ...assets, ...d.state.assets } };
-          board && board.resetCaches(); ui && ui.refresh();
+          S = normalize({ ...d.state, assets: { ...assets, ...d.state.assets } });
+          board && board.resetCaches(); ui && ui.refresh(); refreshModules(true);
           break;
         }
         case 'op': applyLocal(d.op); break;
         case 'journal': S.journal = d.journal; ui.refresh('journal'); break;
         case 'chars': S.chars = d.chars; ui.refresh('chars'); board.markDirty(); break;
-        case 'online': onlineList = d.list; ui && ui.refresh('players'); break;
+        case 'online': onlineList = d.list; ui && ui.refresh('players'); voice && voice.onPlayers(); break;
+        case 'pong': { const now = Date.now(), rtt = now - d.c; if (rtt < 5000) app.clockOffset = d.h + rtt / 2 - now; break; }
         case 'fx':
           if (d.fx.kind === 'handout') ui.showHandout(d.fx.id);
-          else board && board.handleFx(d.fx);
+          else onFx(d.fx);
           break;
       }
     },
   });
+}
+
+let clockTimer = null;
+function syncClock() {
+  const go = () => client && client.send({ t: 'ping', c: Date.now() });
+  go(); setTimeout(go, 1500);
+  clearInterval(clockTimer); clockTimer = setInterval(go, 20000);
+}
+
+function onFx(fx) {
+  if (fx.kind === 'typing') { if (ui) ui.typing(fx); return; }
+  if (board) board.handleFx(fx);
 }
 
 // ---------------- núcleo ----------------
@@ -248,10 +310,11 @@ function applyLocal(op) {
 function dispatch(op, opts = {}) {
   if (!S) return;
   if (me.gm) {
-    applyLocal(op);
-    if (!opts.local) broadcastOp(op, me.cid);
+    if (opts.local) return applyLocal(op);
+    hostApply(sanitize(op, me.cid), me.cid);
   } else {
-    applyLocal(op);
+    // remoteOnly: espera o Mestre devolver a op resolvida (ex.: ataques)
+    if (!opts.remoteOnly) applyLocal(op);
     if (!opts.local) client && client.send({ t: 'op', op });
   }
 }
@@ -277,8 +340,14 @@ function afterOp(op, prevActive) {
     ui.refresh('scenes');
   }
   if (t === 'scene.update' || t === 'scene.add') { ui.refresh('scenes'); if (op.patch && ('w' in op.patch || 'h' in op.patch)) board.invalidateFog(); }
-  if (t === 'chat.add') { if (chatVisible(op.msg, me.cid, me.gm)) ui.appendChat(op.msg); }
-  if (t === 'chat.clear') ui.refresh('chat');
+  if (t === 'chat.add') { if (chatVisible(op.msg, me.cid, me.gm)) { ui.appendChat(op.msg); showDice(op.msg); } if (me.gm && !op.msg.to) toDiscord(op.msg); }
+  if (t === 'chat.clear' || t.startsWith('channel.')) ui.refresh('chat');
+  if (['chat.edit', 'chat.delete', 'chat.react', 'chat.patch'].includes(t)) ui.updateMsg(op.id);
+  if (t.startsWith('music.')) music && music.onOp();
+  if (t === 'asset.add') music && music.assetArrived();
+  if (t.startsWith('vchan.')) voice && voice.refresh();
+  if (t === 'player.update') voice && voice.onPlayers();
+  if (t.startsWith('init.') || (t === 'token.update' && op.patch && 'hidden' in op.patch)) combat && combat.refresh();
   if (t.startsWith('char.')) ui.refresh('chars');
   if (t.startsWith('journal.')) ui.refresh('journal');
   if (t.startsWith('init.')) ui.refresh('init');
@@ -288,6 +357,84 @@ function afterOp(op, prevActive) {
   if (me.gm) scheduleSave();
 }
 const onlyMove = p => Object.keys(p).every(k => k === 'x' || k === 'y');
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// ---------------- dados 3D ----------------
+function showDice(m) {
+  const a = m.attack;
+  const floatsNow = () => {
+    if (!a || !a.results || !board) return;
+    for (const r of a.results) {
+      if (!r.hit) board.floatText(r.id, 'errou', '#d7d7d7');
+      else board.floatText(r.id, a.dmg ? '−' + a.dmg.total : (r.crit ? 'CRÍTICO' : 'acertou'), r.crit ? '#ffd34d' : '#ff5a4f');
+    }
+  };
+  if (!(m.roll || a) || !diceWanted(S)) { floatsNow(); return; }
+  const color = (S.players[m.from] && S.players[m.from].color) || m.color || '#e0a43a';
+  const who = esc(m.speaker || (S.players[m.from] && S.players[m.from].name) || '');
+  let rolls, captions;
+  if (m.roll) {
+    const r = m.roll;
+    rolls = [r];
+    captions = [{ html: `<b>${r.total}</b><span>${esc(r.label || r.formula)} · ${who}</span>${r.crit ? '<em>CRÍTICO!</em>' : r.fumble ? '<em>FALHA!</em>' : ''}`, cls: r.crit ? 'crit' : r.fumble ? 'fumble' : '' }];
+  } else {
+    const res = a.results || [], hit = !res.length || a.hits;
+    const verdict = res.length ? (a.hits ? (a.atk.crit ? 'CRÍTICO!' : 'ACERTOU!') : 'ERROU!') : '';
+    rolls = [a.atk];
+    captions = [{ html: `<b>${a.atk.total}</b><span>${esc(a.weapon || 'Ataque')} · ${who}</span>${verdict ? `<em>${verdict}</em>` : ''}`, cls: res.length ? (a.hits ? (a.atk.crit ? 'crit' : 'hit') : 'fumble') : '' }];
+    if (a.dmg && hit) { rolls.push(a.dmg); captions.push({ html: `<b>${a.dmg.total}</b><span>de dano</span>`, cls: 'dmg' }); }
+  }
+  ui.markRolling(m.id, true);
+  throwDice(rolls, { color, captions }).catch(e => console.warn(e)).finally(() => { ui.markRolling(m.id, false); floatsNow(); });
+}
+
+// ---------------- Discord (webhook, pelo navegador do Mestre) ----------------
+const dcQueue = [];
+let dcBusy = false;
+async function discordSend(payload, now) {
+  const cfg = lsGet('ml.discord', {});
+  if (!cfg.url) return false;
+  const send = async () => {
+    try {
+      const r = await fetch('api/discord', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ url: cfg.url, payload: { username: 'Mesa Livre · ' + ((S && S.name) || 'Campanha'), ...payload } }) });
+      return r.ok;
+    } catch { return false; }
+  };
+  if (now) return send();
+  dcQueue.push(send);
+  if (!dcBusy) {
+    dcBusy = true;
+    while (dcQueue.length) { await dcQueue.shift()(); await new Promise(r => setTimeout(r, 700)); }
+    dcBusy = false;
+  }
+  return true;
+}
+const hexInt = h => parseInt(String(h || '#e0a43a').slice(1, 7), 16) || 0xe0a43a;
+function toDiscord(m) {
+  const cfg = lsGet('ml.discord', {});
+  if (!cfg.url) return;
+  const who = m.speaker || (S.players[m.from] && S.players[m.from].name) || 'Alguém';
+  if (m.roll && cfg.rolls !== false) {
+    const r = m.roll;
+    discordSend({ embeds: [{ color: hexInt(m.color), title: `🎲 ${who}${r.label ? ' · ' + r.label : ''}`, description: `**${r.total}**${r.crit ? ' ✨ crítico' : r.fumble ? ' 💀 falha' : ''}\n\`${r.formula}\` ${describeRoll(r).replace(/~(\d+)~/g, '~~$1~~')}` }] });
+  } else if (m.attack && cfg.combat !== false) {
+    const a = m.attack, res = a.results || [];
+    const lines = [`Ataque **${a.atk.total}** \`${a.atk.formula}\``];
+    res.forEach(r => lines.push(`🎯 ${r.name}: ${r.hit ? (r.crit ? '**CRÍTICO**' : '**acertou**') : 'errou'}`));
+    if (a.dmg && (!res.length || a.hits)) lines.push(`💥 Dano **${a.dmg.total}** \`${a.dmg.formula}\``);
+    discordSend({ embeds: [{ color: hexInt(m.color), title: `⚔️ ${a.name} ataca${a.weapon ? ' com ' + a.weapon : ''}`, description: lines.join('\n') }] });
+  } else if (m.kind === 'system' && cfg.combat !== false && /^(⚔️|▶|🏳️)/u.test(m.text || '')) {
+    discordSend({ content: m.text });
+  } else if (cfg.chat && (m.kind === 'text' || m.kind === 'emote') && m.text && (m.ch || 'mesa') === 'mesa') {
+    discordSend({ content: m.kind === 'emote' ? `*${who} ${m.text}*` : `**${who}:** ${m.text}` });
+  }
+}
+
+function refreshModules(silent) {
+  if (combat) combat.refresh(silent);
+  if (music) music.refresh();
+  if (voice) voice.refresh();
+}
 
 function setNet(lvl, txt) {
   const el = $('#net-status');
@@ -308,8 +455,12 @@ function enterApp(code) {
   ui = initUI(app);
   board = createBoard($('#board'), app);
   app.board = board;
+  combat = initCombat(app); app.combat = combat;
+  music = initMusic(app); app.music = music;
+  voice = initVoice(app); app.voice = voice;
   if (me.gm) onlineList = [me.cid];
   ui.refresh();
+  refreshModules(true);
   board.centerView();
 
   $('#btn-copy-link').onclick = async () => {

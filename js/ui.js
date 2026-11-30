@@ -1,7 +1,8 @@
 // Interface: painel lateral, chat, fichas, diário, iniciativa, cenas e modais.
 import { parseAndRoll, describeRoll } from './dice.js';
 import { uid, newChar, newScene, newCampaign, ownsToken, CONDITIONS } from './state.js';
-import { fileToDataURL, lsSet } from './store.js';
+import { fileToDataURL, lsGet, lsSet } from './store.js';
+import { attackCardHTML } from './combat.js';
 
 export const $ = (s, r = document) => r.querySelector(s);
 export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -37,6 +38,7 @@ export function initUI(app) {
     return $('#modal-body');
   }
   function closeModal() { $('#modal').hidden = true; modalCtx = null; }
+  app.openModal = openModal; app.closeModal = closeModal;
   $('#modal').addEventListener('pointerdown', e => { if (e.target.id === 'modal') closeModal(); });
   $('.modal-x').onclick = closeModal;
   window.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('#modal').hidden) closeModal(); });
@@ -49,41 +51,219 @@ export function initUI(app) {
   }
   const assetSrc = id => (id && S().assets[id]) || '';
 
-  // ---------------- CHAT ----------------
+  // ---------------- CHAT (canais, respostas, reações, edição, imagens, menções) ----------------
   const log = $('#chat-log');
+  let curCh = 'mesa', replyTo = null;
+  const unread = {};
+  const typers = new Map();
+  const REACTS = ['👍', '❤️', '😂', '😮', '😢', '🎉', '🔥', '🎲', '⚔️', '💀'];
+  const msgCh = m => m.ch || 'mesa';
+  const inView = m => (curCh === 'dm' ? !!m.to : msgCh(m) === curCh);
+  const firstName = n => String(n || '').split(/\s+/)[0].toLowerCase();
   function scrollChat(force) {
-    if (force || log.scrollHeight - log.scrollTop - log.clientHeight < 120) log.scrollTop = log.scrollHeight;
+    if (force || log.scrollHeight - log.scrollTop - log.clientHeight < 160) log.scrollTop = log.scrollHeight;
   }
-  function msgHTML(m) {
+  function mentionsMe(m) {
+    if (!m.text || m.from === me.cid) return false;
+    const t = m.text.toLowerCase();
+    return t.includes('@todos') || t.includes('@everyone') || t.includes('@' + firstName(me.name)) || (me.gm && t.includes('@mestre'));
+  }
+  function md(text) {
+    let s = esc(text);
+    const keep = [];
+    const hold = h => { keep.push(h); return `\u0000${keep.length - 1}\u0000`; };
+    s = s.replace(/```([\s\S]+?)```/g, (_, c) => hold(`<pre>${c.replace(/^\n/, '')}</pre>`));
+    s = s.replace(/`([^`\n]+)`/g, (_, c) => hold(`<code>${c}</code>`));
+    s = s.replace(/https?:\/\/[^\s<]+[^\s<.,;:!?)\]]/g, u => hold(`<a href="${u}" target="_blank" rel="noopener noreferrer">${u}</a>`));
+    s = s.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+      .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, '$1<i>$2</i>')
+      .replace(/(^|[^\w])_([^_\n]+)_(?!\w)/g, '$1<i>$2</i>')
+      .replace(/~~(.+?)~~/g, '<s>$1</s>')
+      .replace(/\|\|(.+?)\|\|/g, '<span class="spoiler" title="Spoiler: clique para ver">$1</span>');
+    const names = Object.values(S().players).map(p => firstName(p.name)).filter(Boolean);
+    s = s.replace(/@([\wÀ-ÿ]+)/g, (m0, n) => {
+      const l = n.toLowerCase();
+      if (!['todos', 'everyone', 'mestre'].includes(l) && !names.includes(l)) return m0;
+      const mine = l === firstName(me.name) || l === 'todos' || l === 'everyone' || (me.gm && l === 'mestre');
+      return `<span class="mention ${mine ? 'me' : ''}">@${n}</span>`;
+    });
+    return s.replace(/\n/g, '<br>').replace(/\u0000(\d+)\u0000/g, (_, i) => keep[i]);
+  }
+  function rollHTML(r) {
+    return `<div class="roll">${r.label ? `<div><b>${esc(r.label)}</b></div>` : ''}
+      <div class="total ${r.crit ? 'crit' : ''} ${r.fumble ? 'fumble' : ''}">${r.total}${r.crit ? ' ✨' : ''}${r.fumble ? ' 💀' : ''}</div>
+      <div class="formula">${esc(r.formula)}</div>
+      <div class="dice">${esc(describeRoll(r)).replace(/~(\d+)~/g, '<s>$1</s>')}</div></div>`;
+  }
+  function prevInView(m) {
+    const L = S().chat; let i = L.indexOf(m);
+    while (--i >= 0) if (inView(L[i])) return L[i];
+    return null;
+  }
+  function msgHTML(m, prev) {
     const time = new Date(m.ts).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-    if (m.kind === 'system') return `<div class="msg system">${esc(m.text)}</div>`;
+    if (m.kind === 'system') return `<div class="msg system" data-id="${m.id}">${esc(m.text)}</div>`;
+    const p = S().players[m.from] || {};
+    const color = p.color || m.color;
     const secret = m.to ? ' secret' : '';
+    const cont = prev && prev.from === m.from && prev.kind === 'text' && m.kind === 'text' && !m.reply && m.ts - prev.ts < 300000
+      && (prev.speaker || '') === (m.speaker || '') && !!prev.to === !!m.to;
     const toTxt = m.to ? `<span class="speaker"> → ${m.to.map(c => c === S().gmCid ? 'Mestre' : esc(playerName(c))).join(', ')}</span>` : '';
-    const who = m.speaker ? `${esc(m.speaker)} <span class="speaker">(${esc(m.name)})</span>` : esc(m.name);
-    if (m.kind === 'emote') return `<div class="msg emote${secret}" style="--c:${esc(m.color)}"><span class="time">${time}</span>${who} ${esc(m.text)}</div>`;
-    let body = '';
-    if (m.roll) {
-      const r = m.roll;
-      body = `<div class="roll">${r.label ? `<div><b>${esc(r.label)}</b></div>` : ''}
-        <div class="total ${r.crit ? 'crit' : ''} ${r.fumble ? 'fumble' : ''}">${r.total}${r.crit ? ' ✨' : ''}${r.fumble ? ' 💀' : ''}</div>
-        <div class="formula">${esc(r.formula)}</div>
-        <div class="dice">${esc(describeRoll(r)).replace(/~(\d+)~/g, '<s>$1</s>')}</div></div>`;
+    const nm = p.name ? (m.from === S().gmCid ? `${p.name} (Mestre)` : p.name) : m.name;
+    const who = m.speaker ? `${esc(m.speaker)} <span class="speaker">(${esc(nm)})</span>` : esc(nm);
+    const av = p.image ? `<img class="av" src="${esc(p.image)}" alt="">` : `<span class="av" style="--c:${esc(color)}">${esc((nm || '?')[0].toUpperCase())}</span>`;
+    let ref = '';
+    if (m.reply) {
+      const o = S().chat.find(x => x.id === m.reply);
+      ref = `<div class="reply-ref" data-jump="${esc(m.reply)}">↪ ${o ? `<b>${esc(playerName(o.from))}</b> ${esc((o.text || (o.roll ? '🎲 ' + o.roll.total : o.img ? '🖼️ imagem' : '…')).slice(0, 80))}` : '<i>mensagem apagada</i>'}</div>`;
     }
-    const text = m.text ? `<div>${esc(m.text)}</div>` : '';
-    return `<div class="msg${secret}" style="--c:${esc(m.color)}"><span class="time">${time}</span><div class="who">${who}${toTxt}</div>${text}${body}</div>`;
+    let body = '';
+    if (m.kind === 'emote') body = `<i>${who} ${md(m.text)}</i>`;
+    else if (m.kind === 'attack' && m.attack) body = attackCardHTML(m, S(), me);
+    else {
+      if (m.text) body += `<div class="txt">${md(m.text)}${m.edited ? ' <span class="edited">(editado)</span>' : ''}</div>`;
+      if (m.roll) body += rollHTML(m.roll);
+      if (m.img) body += S().assets[m.img] ? `<img class="chat-img" src="${S().assets[m.img]}" alt="imagem" data-img="${esc(m.img)}">` : '<div class="hint">🖼️ carregando imagem…</div>';
+    }
+    const reacts = m.reacts && Object.keys(m.reacts).length ? `<div class="reacts">${Object.entries(m.reacts).map(([e, L]) =>
+      `<button class="react-chip ${L.includes(me.cid) ? 'mine' : ''}" data-react="${esc(e)}" title="${esc(L.map(playerName).join(', '))}">${esc(e)} ${L.length}</button>`).join('')}</div>` : '';
+    const own = m.from === me.cid;
+    const acts = `<div class="msg-actions">
+      <button data-act="react" title="Reagir">😀</button><button data-act="reply" title="Responder">↩️</button>
+      ${own && (m.kind === 'text' || m.kind === 'emote') && m.text ? '<button data-act="edit" title="Editar">✏️</button>' : ''}
+      ${own || me.gm ? '<button data-act="del" title="Apagar">🗑️</button>' : ''}</div>`;
+    return `<div class="msg${cont ? ' cont' : ''}${secret}${mentionsMe(m) ? ' mentioned' : ''}" data-id="${m.id}" style="--c:${esc(color)}">
+      ${cont ? '' : `${av}<div class="who">${m.kind === 'emote' ? '' : who}${toTxt}<span class="time">${time}</span></div>`}
+      ${ref}<div class="body">${body}</div>${reacts}${acts}</div>`;
   }
-  function renderChat() { log.innerHTML = S().chat.map(msgHTML).join(''); scrollChat(true); }
+
+  function renderChannels() {
+    const chans = S().channels || [{ id: 'mesa', name: 'mesa' }];
+    if (!chans.some(c => c.id === curCh) && curCh !== 'dm') curCh = 'mesa';
+    $('#chat-chans').innerHTML = chans.map(c => `<button class="chan ${c.id === curCh ? 'on' : ''}" data-ch="${c.id}"># ${esc(c.name)}${unread[c.id] ? `<b>${unread[c.id]}</b>` : ''}</button>`).join('')
+      + `<button class="chan ${curCh === 'dm' ? 'on' : ''}" data-ch="dm" title="Sussurros e rolagens secretas">✉️${unread.dm ? `<b>${unread.dm}</b>` : ''}</button>`
+      + (me.gm ? `<button class="chan add" data-ch="+" title="Novo canal de texto">＋</button>${curCh !== 'mesa' && curCh !== 'dm' ? '<button class="chan add" data-ch="-" title="Apagar este canal">🗑️</button>' : ''}` : '');
+    $$('#chat-chans [data-ch]').forEach(b => b.onclick = () => {
+      const c = b.dataset.ch;
+      if (c === '+') { const n = prompt('Nome do novo canal de texto:'); if (n && n.trim()) { const id = 'c' + Date.now().toString(36); app.dispatch({ type: 'channel.add', ch: { id, name: n.trim().toLowerCase().replace(/\s+/g, '-').slice(0, 24) } }); curCh = id; renderChat(); } return; }
+      if (c === '-') { if (confirm('Apagar o canal e as mensagens dele?')) { app.dispatch({ type: 'channel.remove', id: curCh }); curCh = 'mesa'; renderChat(); } return; }
+      curCh = c; renderChat(); $('#chat-input').focus();
+    });
+  }
+  function renderChat() {
+    unread[curCh] = 0;
+    renderChannels();
+    let prev = null, html = '';
+    for (const m of S().chat) if (inView(m)) { html += msgHTML(m, prev); prev = m; }
+    log.innerHTML = html || `<p class="hint" style="text-align:center">Nada por aqui ainda. ${curCh === 'dm' ? 'Use /w Nome texto para sussurrar.' : 'Diga oi! 👋'}</p>`;
+    $('#chat-input').placeholder = curCh === 'dm' ? '/w Nome mensagem' : `Mensagem em #${(S().channels.find(c => c.id === curCh) || {}).name || 'mesa'} ou /r 1d20+5`;
+    scrollChat(true);
+  }
+  const titleBase = document.title;
+  let titleCount = 0;
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { titleCount = 0; document.title = titleBase; } });
   function appendChat(m) {
-    log.insertAdjacentHTML('beforeend', msgHTML(m));
-    while (log.children.length > 300) log.firstChild.remove();
-    scrollChat(m.from === me.cid);
+    const mention = mentionsMe(m) || (m.to && m.from !== me.cid && m.to.includes(me.cid));
+    if (inView(m)) {
+      log.querySelector(':scope > p.hint')?.remove();
+      log.insertAdjacentHTML('beforeend', msgHTML(m, prevInView(m)));
+      while (log.children.length > 300) log.firstChild.remove();
+      scrollChat(m.from === me.cid);
+    } else if (m.kind !== 'system') {
+      const k = m.to ? 'dm' : msgCh(m);
+      unread[k] = (unread[k] || 0) + 1;
+      renderChannels();
+    }
     if (m.from !== me.cid && !$('#tab-chat').classList.contains('active')) $('#tabs [data-tab=chat]').classList.add('notify');
+    if (m.from !== me.cid && document.hidden && m.kind !== 'system') { titleCount++; document.title = `(${titleCount}) ${titleBase}`; }
+    if (mention) ping();
+    typers.delete(m.from); renderTyping();
+  }
+  function updateMsg(id) {
+    const el = log.querySelector(`[data-id="${CSS.escape(id)}"]`);
+    const m = S().chat.find(x => x.id === id);
+    if (!m) { if (el) el.remove(); return; }
+    if (el && inView(m)) {
+      const rolling = el.classList.contains('rolling');
+      el.outerHTML = msgHTML(m, prevInView(m));
+      if (rolling) log.querySelector(`[data-id="${CSS.escape(id)}"]`)?.classList.add('rolling');
+    }
+  }
+  function markRolling(id, on) { log.querySelector(`[data-id="${CSS.escape(id)}"]`)?.classList.toggle('rolling', on); }
+  function ping() {
+    try {
+      const c = new (window.AudioContext || window.webkitAudioContext)(), o = c.createOscillator(), g = c.createGain(), t = c.currentTime;
+      o.frequency.setValueAtTime(880, t); o.frequency.setValueAtTime(1175, t + 0.08);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.1, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
+      o.connect(g).connect(c.destination); o.start(t); o.stop(t + 0.32); setTimeout(() => c.close(), 600);
+    } catch {}
   }
   $('#tabs [data-tab=chat]').addEventListener('click', e => e.currentTarget.classList.remove('notify'));
 
-  function post(msg) {
-    app.dispatch({ type: 'chat.add', msg: { id: uid('m'), from: me.cid, name: me.gm ? `${me.name} (Mestre)` : me.name, color: me.color, ts: Date.now(), speaker: app.speaker(), ...msg } });
+  // digitando…
+  function renderTyping() {
+    const now = Date.now();
+    const names = [...typers].filter(([, v]) => now - v.t < 4500 && v.ch === curCh).map(([c]) => playerName(c));
+    $('#typing').textContent = names.length ? `${names.slice(0, 3).join(', ')} ${names.length > 1 ? 'estão' : 'está'} digitando…` : '';
   }
+  setInterval(renderTyping, 1500);
+  function typing(fx) { if (fx.cid === me.cid) return; typers.set(fx.cid, { ch: fx.ch, t: Date.now() }); renderTyping(); }
+  let lastTyping = 0;
+
+  // ações nas mensagens
+  let picker = null;
+  function closePicker() { if (picker) picker.remove(); picker = null; }
+  log.addEventListener('click', e => {
+    const el = e.target.closest('.msg'); const id = el && el.dataset.id;
+    const m = id && S().chat.find(x => x.id === id);
+    const act = e.target.closest('[data-act]');
+    if (e.target.closest('.spoiler')) { e.target.closest('.spoiler').classList.toggle('show'); return; }
+    const jump = e.target.closest('[data-jump]');
+    if (jump) { const t = log.querySelector(`[data-id="${CSS.escape(jump.dataset.jump)}"]`); if (t) { t.scrollIntoView({ block: 'center', behavior: 'smooth' }); t.classList.add('flash'); setTimeout(() => t.classList.remove('flash'), 1200); } return; }
+    const ap = e.target.closest('[data-apply]');
+    if (ap) { if (app.applyDamage) app.applyDamage(ap.dataset.apply); return; }
+    const im = e.target.closest('.chat-img');
+    if (im) { const h = $('#handout'); h.innerHTML = `<div class="ho"><img src="${im.src}"></div>`; h.hidden = false; h.onclick = () => { h.hidden = true; }; return; }
+    const rc = e.target.closest('[data-react]');
+    if (rc && m) { const L = (m.reacts && m.reacts[rc.dataset.react]) || []; app.dispatch({ type: 'chat.react', id, emoji: rc.dataset.react, cid: me.cid, on: !L.includes(me.cid) }); return; }
+    if (!act || !m) return;
+    const a = act.dataset.act;
+    if (a === 'react') {
+      closePicker();
+      picker = document.createElement('div'); picker.className = 'react-picker';
+      picker.innerHTML = REACTS.map(x => `<button>${x}</button>`).join('');
+      el.appendChild(picker);
+      picker.onclick = ev => { const b = ev.target.closest('button'); if (!b) return; const L = (m.reacts && m.reacts[b.textContent]) || []; app.dispatch({ type: 'chat.react', id, emoji: b.textContent, cid: me.cid, on: !L.includes(me.cid) }); closePicker(); };
+      e.stopPropagation();
+    }
+    if (a === 'reply') { replyTo = id; renderReplyBar(); $('#chat-input').focus(); }
+    if (a === 'del' && confirm('Apagar esta mensagem?')) app.dispatch({ type: 'chat.delete', id });
+    if (a === 'edit') {
+      const box = el.querySelector('.body');
+      box.innerHTML = '<input class="edit-in" maxlength="2000"><div class="hint">Enter salva · Esc cancela</div>';
+      const inp = box.querySelector('input'); inp.value = m.text; inp.focus();
+      inp.onkeydown = ev => {
+        if (ev.key === 'Enter') { const v = inp.value.trim(); if (v && v !== m.text) app.dispatch({ type: 'chat.edit', id, text: v }); else updateMsg(id); }
+        if (ev.key === 'Escape') updateMsg(id);
+      };
+    }
+  });
+  document.addEventListener('click', e => { if (picker && !picker.contains(e.target)) closePicker(); });
+  function renderReplyBar() {
+    const o = replyTo && S().chat.find(x => x.id === replyTo);
+    $('#reply-bar').hidden = !o;
+    if (o) $('#reply-bar').innerHTML = `↪ Respondendo a <b>${esc(playerName(o.from))}</b> <button class="small" type="button" title="Cancelar">✕</button>`;
+    const x = $('#reply-bar button'); if (x) x.onclick = () => { replyTo = null; renderReplyBar(); };
+  }
+
+  function post(msg, opts) {
+    const ch = msg.to || curCh === 'dm' ? 'mesa' : curCh;
+    const full = { id: uid('m'), from: me.cid, name: me.gm ? `${me.name} (Mestre)` : me.name, color: me.color, ts: Date.now(), speaker: app.speaker(), ch, ...msg };
+    if (replyTo && (msg.kind === 'text' || msg.kind === 'emote')) { full.reply = replyTo; replyTo = null; renderReplyBar(); }
+    app.dispatch({ type: 'chat.add', msg: full }, opts);
+    return full;
+  }
+  app.post = post;
   function roll(formula, { secret = false, label = '', speaker } = {}) {
     try {
       const r = parseAndRoll(formula);
@@ -104,8 +284,8 @@ export function initUI(app) {
     if ((m = text.match(/^\/(r|roll|rolar)\s+(.+)$/i))) return roll(m[2]);
     if ((m = text.match(/^\/(gr|gmroll|secreto)\s+(.+)$/i))) return roll(m[2], { secret: true });
     if ((m = text.match(/^\/me\s+(.+)$/i))) return post({ kind: 'emote', text: m[1] });
-    if ((m = text.match(/^\/(w|sussurro)\s+(\S+)\s+(.+)$/i))) {
-      const target = m[2].toLowerCase();
+    if ((m = text.match(/^\/(w|sussurro)\s+(\S+)\s+(.+)$/is))) {
+      const target = m[2].toLowerCase().replace(/^@/, '');
       let cid = null;
       if (['mestre', 'gm'].includes(target)) cid = S().gmCid;
       else for (const [k, p] of Object.entries(S().players)) if ((p.name || '').toLowerCase().startsWith(target)) { cid = k; break; }
@@ -113,10 +293,55 @@ export function initUI(app) {
       return post({ kind: 'text', text: m[3], to: [cid] });
     }
     if (text.startsWith('/')) return toast('Comando desconhecido. Use /r, /gr, /me ou /w.');
-    post({ kind: 'text', text });
+    if (curCh === 'dm') return toast('Aqui ficam os sussurros: use /w Nome mensagem.');
+    post({ kind: 'text', text: text.slice(0, 2000) });
   }
-  $('#chat-form').onsubmit = e => { e.preventDefault(); sendChat($('#chat-input').value); $('#chat-input').value = ''; };
+  $('#chat-form').onsubmit = e => { e.preventDefault(); closeMention(); sendChat($('#chat-input').value); $('#chat-input').value = ''; };
   $$('.dice-row button').forEach(b => b.onclick = e => roll(b.dataset.dice, { secret: e.shiftKey }));
+
+  // imagens: colar ou anexar
+  async function sendImage(file) {
+    if (!file || !file.type.startsWith('image/')) return;
+    const id = await pickImage(file, 1280);
+    post({ kind: 'text', text: '', img: id });
+  }
+  $('#chat-file').onchange = e => { sendImage(e.target.files[0]); e.target.value = ''; };
+  $('#chat-input').addEventListener('paste', e => {
+    const f = [...((e.clipboardData && e.clipboardData.files) || [])].find(x => x.type.startsWith('image/'));
+    if (f) { e.preventDefault(); sendImage(f); }
+  });
+
+  // @menções com sugestão
+  const pop = $('#mention-pop');
+  function closeMention() { pop.hidden = true; }
+  $('#chat-input').addEventListener('input', e => {
+    const now = Date.now();
+    if (now - lastTyping > 2500 && e.target.value.trim() && !e.target.value.startsWith('/')) { lastTyping = now; app.fx({ kind: 'typing', ch: curCh }); }
+    const v = e.target.value.slice(0, e.target.selectionStart), mm = v.match(/@([\wÀ-ÿ]*)$/);
+    if (!mm) return closeMention();
+    const q = mm[1].toLowerCase();
+    const opts = [...Object.values(S().players).map(p => p.name).filter(n => n && firstName(n).startsWith(q)), ...['todos', 'mestre'].filter(x => x.startsWith(q))].slice(0, 6);
+    if (!opts.length) return closeMention();
+    pop.innerHTML = opts.map(n => `<button type="button">@${esc(n.split(/\s+/)[0])}</button>`).join('');
+    pop.hidden = false;
+    pop.querySelectorAll('button').forEach(b => b.onmousedown = ev => {
+      ev.preventDefault();
+      const inp = $('#chat-input'), pos = inp.selectionStart;
+      const before = inp.value.slice(0, pos).replace(/@([\wÀ-ÿ]*)$/, b.textContent + ' ');
+      inp.value = before + inp.value.slice(pos);
+      inp.setSelectionRange(before.length, before.length);
+      closeMention();
+    });
+  });
+  $('#chat-input').addEventListener('keydown', e => {
+    if (!pop.hidden && (e.key === 'Tab' || e.key === 'Enter')) { const b = pop.querySelector('button'); if (b) { e.preventDefault(); b.dispatchEvent(new MouseEvent('mousedown')); } }
+    if (e.key === 'Escape') { closeMention(); if (replyTo) { replyTo = null; renderReplyBar(); } }
+    if (e.key === 'ArrowUp' && !e.target.value) {
+      const last = [...S().chat].reverse().find(m => m.from === me.cid && m.kind === 'text' && m.text && inView(m));
+      if (last) { e.preventDefault(); log.querySelector(`[data-id="${CSS.escape(last.id)}"] [data-act=edit]`)?.click(); }
+    }
+  });
+  $('#chat-input').addEventListener('blur', () => setTimeout(closeMention, 150));
 
   // ---------------- FICHAS ----------------
   function renderSheets() {
@@ -161,9 +386,9 @@ export function initUI(app) {
       <div class="sheet-grid">${Object.entries(c.attrs).map(([k, v]) => `
         <div class="attr"><b>${k}</b><input type="number" data-attr="${k}" value="${v}" ${dis}>
         <button class="mod" data-rollattr="${k}">${fmtMod(mod(v))}</button></div>`).join('')}</div>
-      <h3>Ataques e rolagens</h3>
+      <h3>Ataques e rolagens <span class="hint">(nome · acerto · dano)</span></h3>
       <div class="rolls-list">${c.rolls.map((r, i) => `
-        <div class="row"><input data-rname="${i}" value="${esc(r.name)}" ${dis}><input data-rform="${i}" value="${esc(r.formula)}" ${dis}>
+        <div class="row"><input data-rname="${i}" value="${esc(r.name)}" ${dis}><input data-rform="${i}" value="${esc(r.formula)}" ${dis}><input data-rdmg="${i}" value="${esc(r.dmg || '')}" placeholder="dano" ${dis}>
         <button class="small" data-rroll="${i}" style="flex:0">🎲</button>${ed ? `<button class="small danger" data-rdel="${i}" style="flex:0">✕</button>` : ''}</div>`).join('')}
       </div>
       ${ed ? '<button class="small" id="sh-addroll">+ Rolagem</button>' : ''}
@@ -198,10 +423,11 @@ export function initUI(app) {
       const rolls = S().chars[id].rolls.map((r, i) => ({
         name: body.querySelector(`[data-rname="${i}"]`)?.value ?? r.name,
         formula: body.querySelector(`[data-rform="${i}"]`)?.value ?? r.formula,
+        dmg: body.querySelector(`[data-rdmg="${i}"]`)?.value ?? r.dmg ?? '',
       }));
       upd({ rolls });
     };
-    body.querySelectorAll('[data-rname],[data-rform]').forEach(i => i.addEventListener('change', saveRolls));
+    body.querySelectorAll('[data-rname],[data-rform],[data-rdmg]').forEach(i => i.addEventListener('change', saveRolls));
     body.querySelectorAll('[data-rroll]').forEach(b => b.onclick = e => {
       const r = S().chars[id].rolls[b.dataset.rroll];
       roll(r.formula, { label: r.name, speaker: S().chars[id].name, secret: e.shiftKey });
@@ -210,7 +436,7 @@ export function initUI(app) {
       const rolls = S().chars[id].rolls.filter((_, i) => i !== +b.dataset.rdel); upd({ rolls }); openSheet(id);
     });
     const add = $('#sh-addroll', body);
-    if (add) add.onclick = () => { upd({ rolls: [...S().chars[id].rolls, { name: 'Nova', formula: '1d20' }] }); openSheet(id); };
+    if (add) add.onclick = () => { upd({ rolls: [...S().chars[id].rolls, { name: 'Novo ataque', formula: '1d20', dmg: '1d6' }] }); openSheet(id); };
     const del = $('#sh-del', body);
     if (del) del.onclick = () => { if (confirm('Excluir esta ficha?')) { app.dispatch({ type: 'char.remove', id }); closeModal(); } };
     const tk = $('#sh-token', body);
@@ -262,7 +488,8 @@ export function initUI(app) {
         ${ctl && v.hpMax > 0 ? `<button class="small" data-a="hp-">−</button><input class="num" type="number" data-a="hp" value="${v.hp}"><span class="hint">/ ${v.hpMax}</span><button class="small" data-a="hp+">+</button>` : ''}
         ${ctl ? '<button class="small" data-a="conds" title="Condições">🏷️</button>' : ''}
         ${v.ch && (me.gm || !v.ch.npc) ? '<button class="small" data-a="sheet" title="Ficha">📜</button>' : ''}
-        ${ctl ? '<button class="small" data-a="init" title="Rolar iniciativa">⚔️</button>' : ''}
+        ${ctl ? '<button class="small" data-a="init" title="Rolar iniciativa">⚡</button><button class="small primary" data-a="attack" title="Atacar os alvos marcados">🗡️ Atacar</button>' : ''}
+        <button class="small ${isTarget(t.id) ? 'on' : ''}" data-a="target" title="Marcar como alvo (T)">🎯</button>
         ${me.gm ? `<button class="small" data-a="hide" title="Ocultar dos jogadores">${t.hidden ? '🙈' : '👁️'}</button>
           <button class="small" data-a="front" title="Trazer para frente">⬆️</button>
           <button class="small" data-a="edit" title="Editar">✏️</button>
@@ -284,6 +511,8 @@ export function initUI(app) {
       case 'conds': openConds(t.id); break;
       case 'sheet': openSheet(t.charId); break;
       case 'init': rollInit(t); break;
+      case 'attack': app.combat.openAttack(t.id); break;
+      case 'target': app.combat.toggleTarget(t.id); break;
       case 'hide': app.dispatch({ type: 'token.update', sid, id: t.id, patch: { hidden: !t.hidden } }); break;
       case 'front': app.dispatch({ type: 'token.update', sid, id: t.id, patch: { z: Date.now() } }); break;
       case 'edit': openTokenEdit(t.id); break;
@@ -294,6 +523,8 @@ export function initUI(app) {
     }
     renderTokenPanel();
   }
+
+  const isTarget = id => ((S().players[me.cid] && S().players[me.cid].targets) || []).includes(id);
 
   function openConds(id) {
     const sid = app.sid(), t = S().scenes[sid].tokens[id];
@@ -316,6 +547,7 @@ export function initUI(app) {
       <div class="row">
         <label>Tamanho (quadrados) <input type="number" step="0.5" min="0.5" data-k="size" value="${t.size}"></label>
         <label>PV <input type="number" data-k="hp" value="${t.hp}"></label><label>PV máx. <input type="number" data-k="hpMax" value="${t.hpMax}"></label>
+        <label title="Usada quando o token não tem ficha">Defesa <input type="number" data-k="ac" value="${t.ac ?? 10}"></label>
       </div>
       <div class="row">
         <label class="file-btn">🖼️ Imagem<input type="file" accept="image/*" data-k="img"></label>
@@ -364,16 +596,17 @@ export function initUI(app) {
   // ---------------- INICIATIVA ----------------
   const initSorted = () => [...S().initiative.list].sort((a, b) => (b.value ?? -99) - (a.value ?? -99));
   function initDexMod(t) { const ch = t.charId && S().chars[t.charId]; return ch ? mod(ch.attrs.DES) : 0; }
-  function addInitEntry(t, value = null) {
+  function addInitEntry(t, value = null, sid = app.sid()) {
     const v = tokenView(t);
-    app.dispatch({ type: 'init.upsert', entry: { tokenId: t.id, sid: app.sid(), name: v.name, value } });
+    app.dispatch({ type: 'init.upsert', entry: { tokenId: t.id, sid, name: v.name, value } });
   }
-  function rollInit(t) {
+  function rollInit(t, sid) {
     const m = initDexMod(t);
     const r = roll(`1d20${m >= 0 ? '+' : ''}${m}`, { label: 'Iniciativa', speaker: tokenView(t).name, secret: me.gm && t.hidden });
-    if (r) addInitEntry(t, r.total);
-    $('#tabs [data-tab=init]').click();
+    if (r) addInitEntry(t, r.total, sid || app.sid());
+    if (window.innerWidth > 700) $('#tabs [data-tab=init]').click();
   }
+  app.rollInit = rollInit;
   function setInit(patch) { app.dispatch({ type: 'init.set', init: { ...S().initiative, ...patch } }); }
   function renderInit() {
     const I = S().initiative, L = initSorted();
@@ -388,7 +621,7 @@ export function initUI(app) {
         <span class="grow">${esc(t ? tokenView(t).name : e.name)}</span>
         <input class="num" type="number" value="${e.value ?? ''}" ${editable ? '' : 'disabled'} placeholder="—">
         ${me.gm ? '<button class="small danger" data-del>✕</button>' : ''}</div>`;
-    }).join('') : '<p class="hint">Sem combate em andamento.</p>';
+    }).join('') : '<p class="hint">Sem combate em andamento. O Mestre começa com "⚔️ Iniciar combate".</p>';
     $$('#init-list .item').forEach(el => {
       const id = el.dataset.id;
       el.querySelector('input').onchange = ev => {
@@ -404,14 +637,7 @@ export function initUI(app) {
       };
     });
   }
-  $('#init-next').onclick = () => {
-    const I = S().initiative, n = I.list.length; if (!n) return;
-    let turn = I.turn + 1, round = I.round;
-    if (turn >= n) { turn = 0; round++; post({ kind: 'system', text: `⚔️ Rodada ${round}` }); }
-    setInit({ turn, round });
-    const e = initSorted()[turn];
-    if (e) post({ kind: 'system', text: `▶ Vez de ${e.name}` });
-  };
+  $('#init-next').onclick = () => app.combat.nextTurn();
   $('#init-prev').onclick = () => {
     const I = S().initiative, n = I.list.length; if (!n) return;
     let turn = I.turn - 1, round = I.round;
@@ -433,7 +659,7 @@ export function initUI(app) {
     setInit({ list });
     post({ kind: 'system', text: '🎲 Iniciativa rolada: ' + [...list].sort((a, b) => b.value - a.value).map(e => `${e.name} ${e.value}`).join(' · ') });
   };
-  $('#init-clear').onclick = () => { if (confirm('Encerrar o combate e limpar a iniciativa?')) setInit({ list: [], turn: 0, round: 1 }); };
+  $('#init-clear').onclick = () => { if (confirm('Encerrar o combate e limpar a iniciativa?')) { setInit({ list: [], turn: 0, round: 1, active: false }); post({ kind: 'system', text: '🏳️ Combate encerrado.' }); } };
 
   // ---------------- DIÁRIO ----------------
   function renderJournal() {
@@ -656,12 +882,25 @@ export function initUI(app) {
     lsSet('ml.turn', { url: $('#cf-turn-url').value.trim(), user: $('#cf-turn-user').value.trim(), pass: $('#cf-turn-pass').value });
     toast('Salvo. Vale para as próximas conexões; recarregue a página para aplicar agora.');
   };
+  $('#cf-dice3d').value = lsGet('ml.dice3d', 'all');
+  $('#cf-dice3d').onchange = e => lsSet('ml.dice3d', e.target.value);
+  $('#cf-sfx').checked = lsGet('ml.sfx', true);
+  $('#cf-sfx').onchange = e => lsSet('ml.sfx', e.target.checked);
+  const dc = lsGet('ml.discord', {});
+  $('#cf-dc-url').value = dc.url || ''; $('#cf-dc-rolls').checked = dc.rolls !== false; $('#cf-dc-chat').checked = !!dc.chat; $('#cf-dc-combat').checked = dc.combat !== false;
+  const saveDc = () => lsSet('ml.discord', { url: $('#cf-dc-url').value.trim(), rolls: $('#cf-dc-rolls').checked, chat: $('#cf-dc-chat').checked, combat: $('#cf-dc-combat').checked });
+  ['#cf-dc-url', '#cf-dc-rolls', '#cf-dc-chat', '#cf-dc-combat'].forEach(k => $(k).addEventListener('change', saveDc));
+  $('#cf-dc-test').onclick = async () => {
+    saveDc();
+    const ok = await app.discordSend({ content: '🎲 A Mesa Livre está conectada a este canal.' }, true);
+    toast(ok ? 'Mensagem de teste enviada ao Discord.' : 'Não deu certo: confira o link do webhook (só funciona no site publicado na Vercel).');
+  };
   $('#cf-leave').onclick = () => { if (confirm('Sair da sala?')) location.href = location.pathname; };
 
   // ---------------- atualização geral ----------------
   function refresh(kind) {
     const all = !kind;
-    if (all || kind === 'chat') renderChat();
+    if (all || kind === 'chat') { renderChat(); renderReplyBar(); }
     if (all || kind === 'chars') { renderSheets(); renderTokenPanel(); renderInit(); refreshModal('sheet'); }
     if (all || kind === 'journal') { renderJournal(); refreshModal('journal'); }
     if (all || kind === 'init') renderInit();
@@ -682,5 +921,5 @@ export function initUI(app) {
     $('#scene-label').textContent = sc ? '🗺️ ' + sc.name + (me.gm && app.sid() !== S().activeScene ? ' (só você)' : '') : '';
   }
 
-  return { refresh, appendChat, toast, showHandout, renderTokenPanel, closeModal, updateSceneLabel };
+  return { refresh, appendChat, updateMsg, markRolling, typing, toast, showHandout, renderTokenPanel, closeModal, updateSceneLabel };
 }

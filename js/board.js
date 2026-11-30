@@ -1,5 +1,5 @@
 // Tabuleiro: câmera, renderização em canvas, visão dinâmica (paredes/luzes), névoa e ferramentas.
-import { ownsToken, uid, CONDITIONS } from './state.js';
+import { ownsToken, uid, CONDITIONS, currentTurn } from './state.js';
 
 const COND_ICON = Object.fromEntries(CONDITIONS.map(c => [c[0], c[1]]));
 
@@ -21,6 +21,7 @@ export function createBoard(canvas, app) {
   let spaceDown = false;
   const fxMeasures = new Map(); // cid -> {pts,color,name,t}
   const pings = [];             // {x,y,color,t}
+  const floats = [];            // textos flutuantes de dano {id,text,color,t}
   const imgCache = new Map();
   const polyCache = new Map();
 
@@ -371,6 +372,18 @@ export function createBoard(canvas, app) {
       drawRuler({ x: m.pts[0], y: m.pts[1] }, { x: m.pts[2], y: m.pts[3] }, m.color, m.name);
     }
 
+    // dano flutuante
+    for (let i = floats.length - 1; i >= 0; i--) {
+      const f = floats[i], age = (now - f.t) / 1800, tk = sc.tokens[f.id];
+      if (age > 1 || !tk) { floats.splice(i, 1); continue; }
+      const tr = tokenRect(tk), fs = Math.max(tr.w * 0.42, 18 / cam.z);
+      ctx.save(); ctx.globalAlpha = Math.min(1, (1 - age) * 2.2); ctx.font = `800 ${fs}px system-ui`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.lineWidth = fs * 0.16; ctx.strokeStyle = 'rgba(0,0,0,.85)';
+      const y = tr.y - age * tr.w * 0.7;
+      ctx.strokeText(f.text, tr.cx, y); ctx.fillStyle = f.color; ctx.fillText(f.text, tr.cx, y); ctx.restore();
+      dirty = true;
+    }
+
     // pings
     for (let i = pings.length - 1; i >= 0; i--) {
       const p = pings[i], age = (now - p.t) / 1600;
@@ -446,6 +459,32 @@ export function createBoard(canvas, app) {
     ctx.lineWidth = Math.max(2 / cam.z, r.w * 0.05);
     ctx.strokeStyle = isSel ? '#ffd36a' : (hover === t.id ? '#ffffffaa' : 'rgba(0,0,0,.5)');
     ctx.beginPath(); ctx.arc(r.cx, r.cy, rad * 0.94, 0, 7); ctx.stroke();
+    // vez no combate
+    const I = S().initiative;
+    if (I && I.active) {
+      const cur = currentTurn(S());
+      if (cur && cur.tokenId === t.id) {
+        ctx.save(); ctx.strokeStyle = '#ffcf4a'; ctx.lineWidth = Math.max(3 / cam.z, r.w * 0.06); ctx.setLineDash([r.w * 0.12, r.w * 0.07]);
+        ctx.shadowColor = '#ffcf4a'; ctx.shadowBlur = 12;
+        ctx.beginPath(); ctx.arc(r.cx, r.cy, rad * 1.12, 0, 7); ctx.stroke(); ctx.restore();
+      }
+    }
+    // quem está falando no canal de voz
+    if (app.speaking && app.speaking.size && Array.isArray(t0.owners) && t0.owners.some(c => app.speaking.has(c))) {
+      ctx.save(); ctx.strokeStyle = '#43d17a'; ctx.lineWidth = Math.max(3 / cam.z, r.w * 0.05); ctx.shadowColor = '#43d17a'; ctx.shadowBlur = 16;
+      ctx.beginPath(); ctx.arc(r.cx, r.cy, rad * 1.02, 0, 7); ctx.stroke(); ctx.restore();
+    }
+    // alvos (cantoneiras na cor de quem marcou)
+    let k = 0;
+    for (const p of Object.values(S().players)) {
+      if (!p.targets || !p.targets.includes(t.id)) continue;
+      const o = rad * (1.18 + k * 0.14), L = rad * 0.38;
+      ctx.save(); ctx.strokeStyle = p.color || '#fff'; ctx.lineWidth = Math.max(3 / cam.z, r.w * 0.045); ctx.lineCap = 'round';
+      for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        ctx.beginPath(); ctx.moveTo(r.cx + sx * o, r.cy + sy * (o - L)); ctx.lineTo(r.cx + sx * o, r.cy + sy * o); ctx.lineTo(r.cx + sx * (o - L), r.cy + sy * o); ctx.stroke();
+      }
+      ctx.restore(); k++;
+    }
 
     // condições
     const conds = t.conds || [];
@@ -667,6 +706,11 @@ export function createBoard(canvas, app) {
       dirty = true;
       return;
     }
+    if (tool === 'target') {
+      const t = tokenAt(w.x, w.y);
+      if (t) app.combat.toggleTarget(t.id); else if (!e.shiftKey) app.combat.clearTargets();
+      return;
+    }
     if (tool === 'measure') { action = { kind: 'measure', ...base, a: e.shiftKey ? w : centerOfCell(w), b: w, lastSend: 0 }; return; }
     if (tool === 'ping') {
       const pull = app.me.gm && e.shiftKey;
@@ -835,6 +879,10 @@ export function createBoard(canvas, app) {
     if (e.target.matches('input,textarea,select')) return;
     if (e.code === 'Space') { spaceDown = true; return; }
     if (e.key === 'Escape') { cancelAction(); sel.clear(); app.onSel(); return; }
+    if ((e.key === 't' || e.key === 'T') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (hover) app.combat.toggleTarget(hover); else if (sel.size === 1) app.combat.toggleTarget([...sel][0]);
+      return;
+    }
     const arrows = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
     if (arrows[e.key] && sel.size) {
       e.preventDefault();
@@ -880,6 +928,7 @@ export function createBoard(canvas, app) {
     resetCaches() { fogSig = ''; polyCache.clear(); imgCache.clear(); dirty = true; },
     invalidateFog() { fogSig = ''; dirty = true; },
     forgetImage(id) { imgCache.delete(id); },
+    floatText(id, text, color) { floats.push({ id, text, color: color || '#ff5a4f', t: performance.now() }); dirty = true; },
   };
 }
 

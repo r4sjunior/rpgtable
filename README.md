@@ -14,7 +14,12 @@ Mesa virtual de RPG **grátis**, **em português** e **sem servidor**. O Mestre 
 - **Névoa de guerra** manual: revelar e cobrir áreas.
 - **Fichas** genéricas (atributos, PV, defesa, rolagens, inventário e anotações), ligadas aos tokens. Mudar o PV no token muda a ficha e vice-versa.
 - **Dados completos**: `2d6+3`, `4d6kh3`, `1d20+5 vant`, `desv`, explosivos `3d6!`, rerrolagem `2d10r1`, Fate `4df`, rolagens secretas `/gr`, sussurros `/w`, `/me`.
-- **Iniciativa** com rodadas e turno atual, rolagem automática com o modificador de DES.
+- **Combate**: o Mestre inicia o combate e a ordem de turnos aparece na tela de todos. Os PdMs rolam iniciativa sozinhos, e cada jogador encerra o próprio turno. Marque alvos com 🎯 (ou a tecla T) e ataque com as armas da ficha. O navegador do Mestre compara o acerto com a Defesa do alvo (os jogadores não veem a Defesa dos PdMs), dobra os dados no crítico, tira o dano dos PV e marca o alvo caído com 0 PV.
+- **Dados 3D**: toda rolagem joga dados 3D (d4, d6, d8, d10, d12, d20, d% e Fate) na tela de todo mundo, na cor de quem rolou e com som. Dá para mostrar sempre, só no combate ou nunca.
+- **Voz em grupo**, no estilo Discord: canais de voz, mudo, ensurdecer, apertar para falar ou detecção de voz, sensibilidade, volume por pessoa e indicador de quem fala (também no token). O Mestre pode silenciar alguém.
+- **Chat com canais** (#mesa, #fora-do-jogo e os que o Mestre criar), sussurros, respostas, reações, edição, apagar, @menções com aviso, imagens (colar ou anexar), "digitando…" e formatação (**negrito**, *itálico*, `código`, ||spoiler||).
+- **Música para todos**: qualquer um cola um link de música ou playlist na fila. YouTube, YouTube Music, SoundCloud, Spotify e arquivos de áudio tocam sincronizados (play, pausa e posição). Deezer, Apple Music, Tidal e Mixcloud aparecem como player embutido. O volume é de cada um.
+- **Discord**: o Mestre pode mandar rolagens, ataques e turnos para um canal do Discord por webhook.
 - **Diário** com páginas privadas ou públicas e **handouts** que abrem na tela de todo mundo.
 - **Templates de área** (círculo, cone, linha), **régua**, **sinalizador** (o Mestre pode puxar a vista de todos) e **desenho livre**.
 - **Funciona no celular**: toque, pinça para zoom e painel inferior.
@@ -39,6 +44,12 @@ No site publicado na Vercel, é preciso entrar com uma conta (e-mail ou Google) 
 - Sem a chave (rodando com um servidor estático local, ou no espelho do GitHub Pages), a mesa funciona no modo convidado, sem login.
 
 Variáveis na Vercel (criadas automaticamente por `vercel integration add clerk`): `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` e `CLERK_SECRET_KEY`. Para testar o login localmente, use `vercel dev`.
+
+## Funções na Vercel
+
+- `api/verify.js`: confere o login de quem entra na sala.
+- `api/oembed.js`: busca título e capa dos links de música (YouTube, Spotify, SoundCloud, Deezer, Mixcloud, Tidal).
+- `api/discord.js`: repassa mensagens só para URLs de webhook do Discord, e só quando o pedido vem do próprio site.
 
 ## Como funciona a conexão
 

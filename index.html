@@ -51,7 +51,7 @@
     <div class="features">
       <span>🗺️ Várias cenas</span><span>🧱 Paredes e portas</span><span>👁️ Visão dinâmica</span><span>💡 Luzes</span>
       <span>🌫️ Névoa de guerra</span><span>📜 Fichas ligadas aos tokens</span><span>🎲 Dados completos</span>
-      <span>⚔️ Iniciativa</span><span>📖 Diário e handouts</span><span>📐 Templates de área</span><span>📱 Funciona no celular</span>
+      <span>⚔️ Combate com alvos e dano</span><span>🎲 Dados 3D na tela</span><span>🔊 Voz em grupo</span><span>🎵 Música para todos</span><span>💬 Chat com canais</span><span>📖 Diário e handouts</span><span>📐 Templates de área</span><span>📱 Funciona no celular</span>
     </div>
     <details class="lobby-help">
       <summary>Como funciona?</summary>
@@ -68,6 +68,7 @@
     <button data-tool="select" class="active" title="Selecionar / mover (V) · duplo clique abre o token · clique numa porta abre/fecha">🖐️</button>
     <button data-tool="measure" title="Régua (R)">📏</button>
     <button data-tool="ping" title="Sinalizar ponto (P) · Mestre: Shift+clique puxa a vista de todos">📍</button>
+    <button data-tool="target" title="Marcar alvos para atacar · ou passe o mouse no token e aperte T · clique no vazio limpa">🎯</button>
     <button data-tool="draw" title="Desenhar (D) · clique num desenho seu para apagar">✏️</button>
     <button data-tool="tpl-circle" title="Área circular (clique numa área sua para apagar)">⭕</button>
     <button data-tool="tpl-cone" title="Cone">🔻</button>
@@ -92,6 +93,23 @@
   </div>
 
   <div id="token-panel" hidden></div>
+  <div id="combat-bar" hidden></div>
+
+  <div id="music-mini" hidden>
+    <div class="mp-top">
+      <div class="mp-info"><div class="mp-title"></div><div class="mp-sub"></div></div>
+      <button class="mp-b" data-m="min" title="Recolher">▾</button>
+    </div>
+    <div class="mp-prog" hidden><i></i></div>
+    <div class="mp-row">
+      <button class="mp-b" data-m="prev" title="Anterior">⏮</button><button class="mp-b" data-m="toggle" title="Tocar/pausar para todos">▶</button><button class="mp-b" data-m="next" title="Próxima">⏭</button>
+      <button class="mp-b" data-m="mute" title="Mudo só para você">🔊</button><input type="range" min="0" max="100" data-m="vol" title="Seu volume">
+      <button class="mp-b" data-m="video" title="Mostrar o vídeo">📺</button>
+    </div>
+    <div id="mp-media"></div>
+    <p class="mp-note hint"></p>
+    <button class="mp-unblock primary small">🔈 Clique para ouvir a música</button>
+  </div>
 
   <aside id="sidebar">
     <button id="sb-toggle" title="Recolher painel">⟩</button>
@@ -99,24 +117,31 @@
       <button data-tab="chat" class="active" title="Chat e dados">💬</button>
       <button data-tab="sheets" title="Fichas">📜</button>
       <button data-tab="journal" title="Diário">📖</button>
-      <button data-tab="init" title="Iniciativa">⚔️</button>
+      <button data-tab="init" title="Combate">⚔️</button>
+      <button data-tab="voice" title="Voz">🔊</button>
+      <button data-tab="music" title="Música">🎵</button>
       <button data-tab="scenes" class="gm-only" title="Cenas">🗺️</button>
       <button data-tab="players" title="Jogadores">👥</button>
       <button data-tab="config" title="Configurações">⚙️</button>
     </nav>
 
     <div class="tab active" id="tab-chat">
+      <div id="chat-chans"></div>
       <div id="chat-log"></div>
+      <div id="typing"></div>
       <div class="dice-row">
         <button data-dice="1d4">d4</button><button data-dice="1d6">d6</button><button data-dice="1d8">d8</button>
         <button data-dice="1d10">d10</button><button data-dice="1d12">d12</button><button data-dice="1d20">d20</button>
         <button data-dice="1d100">d%</button>
       </div>
+      <div id="reply-bar" hidden></div>
       <form id="chat-form">
-        <input id="chat-input" autocomplete="off" placeholder="Mensagem ou /r 1d20+5">
+        <div id="mention-pop" hidden></div>
+        <label class="file-btn chat-attach" title="Enviar imagem (ou cole com Ctrl+V)">📎<input type="file" id="chat-file" accept="image/*"></label>
+        <input id="chat-input" autocomplete="off" maxlength="2000" placeholder="Mensagem ou /r 1d20+5">
         <button class="primary" title="Enviar">↵</button>
       </form>
-      <p class="hint">/r 2d6+3 · /r 4d6kh3 · /r 1d20+5 vant · /gr = rolagem secreta p/ Mestre · /me ação · /w Nome texto · Shift+clique num dado = secreto</p>
+      <p class="hint">/r 2d6+3 · /gr secreto · /me ação · /w Nome texto · @nome menciona · **negrito** *itálico* ||spoiler|| · ↑ edita a última</p>
     </div>
 
     <div class="tab" id="tab-sheets">
@@ -130,7 +155,9 @@
     </div>
 
     <div class="tab" id="tab-init">
-      <div class="tab-head"><h3>Iniciativa</h3><span id="init-round" class="tag"></span></div>
+      <div class="tab-head"><h3>Combate</h3><span id="init-round" class="tag"></span></div>
+      <button id="init-start" class="primary gm-only">⚔️ Iniciar combate</button>
+      <p class="hint gm-only">Sem tokens selecionados, entram todos os tokens da cena. Os PdMs rolam a iniciativa sozinhos; os jogadores rolam a deles pela barra de combate.</p>
       <div id="init-list"></div>
       <div class="row gm-only">
         <button id="init-prev" class="small">◀ Anterior</button>
@@ -141,13 +168,24 @@
         <button id="init-roll-all" class="small">🎲 Rolar faltantes</button>
         <button id="init-clear" class="small danger">Encerrar</button>
       </div>
-      <p class="hint">Selecione tokens e clique em "+ Selecionados", ou use o botão ⚔️ no painel do token. A ordem é sempre do maior para o menor.</p>
+      <label class="inline gm-only"><input type="checkbox" id="init-autodmg" checked> Aplicar o dano nos alvos automaticamente</label>
+      <p class="hint">Para atacar: marque o alvo com 🎯 (ou T com o mouse em cima), selecione o seu token e clique em 🗡️ Atacar. O acerto é comparado com a Defesa do alvo e o dano sai do PV dele. Todos veem os dados rolando.</p>
     </div>
 
     <div class="tab" id="tab-scenes">
       <div class="tab-head"><h3>Cenas</h3><button id="sc-new" class="small">+ Nova cena</button></div>
       <div id="scene-list"></div>
       <div id="scene-config"></div>
+    </div>
+
+    <div class="tab" id="tab-voice">
+      <div class="tab-head"><h3>Canais de voz</h3></div>
+      <div id="voice-body"></div>
+    </div>
+
+    <div class="tab" id="tab-music">
+      <div class="tab-head"><h3>Música da mesa</h3></div>
+      <div id="music-body"></div>
     </div>
 
     <div class="tab" id="tab-players">
@@ -174,6 +212,19 @@
         <button id="cf-clear-chat" class="small">Limpar chat</button>
         <button id="cf-new" class="small danger">Nova campanha (apaga a atual)</button>
       </div>
+      <h3>Dados 3D</h3>
+      <label>Mostrar os dados rolando na tela <select id="cf-dice3d">
+        <option value="all">Sempre</option><option value="combat">Só durante o combate</option><option value="off">Nunca</option></select></label>
+      <label class="inline"><input type="checkbox" id="cf-sfx"> Som dos dados</label>
+      <div class="gm-only">
+        <h3>Discord</h3>
+        <p class="hint">Mande rolagens e resultados de combate para um canal do Discord. No Discord: Configurações do canal → Integrações → Webhooks → Novo webhook → Copiar URL.</p>
+        <label>URL do webhook <input id="cf-dc-url" placeholder="https://discord.com/api/webhooks/…"></label>
+        <label class="inline"><input type="checkbox" id="cf-dc-rolls"> Rolagens de dados</label>
+        <label class="inline"><input type="checkbox" id="cf-dc-combat"> Ataques, turnos e rodadas</label>
+        <label class="inline"><input type="checkbox" id="cf-dc-chat"> Mensagens do canal #mesa</label>
+        <button id="cf-dc-test" class="small">Enviar teste</button>
+      </div>
       <h3>Conexão</h3>
       <p class="hint">Se algum jogador não consegue conectar, o que costuma acontecer em redes corporativas ou em 4G restrito, configure um servidor TURN. O jogador e o Mestre precisam usar o mesmo. Deixe em branco para usar o padrão.</p>
       <label>TURN URL <input id="cf-turn-url" placeholder="turn:servidor:3478"></label>
@@ -183,9 +234,10 @@
       </div>
       <button id="cf-save-turn" class="small">Salvar conexão</button>
       <h3>Atalhos</h3>
-      <p class="hint">V selecionar · R régua · P sinalizar · D desenhar · W paredes · L luzes · C centralizar · setas movem o token · Del apaga · Esc cancela · Shift solta fora da grade · roda/pinça = zoom · botão direito, botão do meio ou espaço+arrastar = mover a vista</p>
+      <p class="hint">V selecionar · R régua · P sinalizar · T marcar alvo · D desenhar · W paredes · L luzes · C centralizar · setas movem o token · Del apaga · Esc cancela · Shift solta fora da grade · roda/pinça = zoom · botão direito, botão do meio ou espaço+arrastar = mover a vista</p>
       <button id="cf-leave" class="small danger">Sair da sala</button>
     </div>
+    <div id="voice-bar" hidden></div>
   </aside>
 
   <div id="modal" hidden><div class="modal-card"><button class="modal-x" title="Fechar">✕</button><div id="modal-body"></div></div></div>
