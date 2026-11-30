@@ -288,13 +288,26 @@
 </section>
 
 <script>
-  // ícones: troca <i data-lucide> por SVG, inclusive no que for desenhado depois
+  // ícones: troca cada <i data-lucide> por SVG uma única vez (inclusive no que for desenhado depois)
   (function () {
     if (!window.lucide) return;
-    var opts = { attrs: { 'stroke-width': 1.8 } }, t = 0;
-    var run = function () { t = 0; lucide.createIcons(opts); };
+    var pascal = function (n) { return n.replace(/(^|-)(\w)/g, function (_, a, c) { return c.toUpperCase(); }); };
+    var t = 0;
+    var run = function () {
+      t = 0;
+      document.querySelectorAll('i[data-lucide]').forEach(function (el) {
+        var name = el.getAttribute('data-lucide'), node = lucide.icons[pascal(name)];
+        if (!node) return;
+        var svg = lucide.createElement(node);
+        svg.setAttribute('class', ('lucide lucide-' + name + ' ' + el.className).trim());
+        svg.setAttribute('stroke-width', '1.8');
+        svg.setAttribute('aria-hidden', 'true');
+        el.replaceWith(svg);
+      });
+    };
     run();
-    new MutationObserver(function () { if (!t) t = requestAnimationFrame(run); }).observe(document.body, { childList: true, subtree: true });
+    new MutationObserver(function () { if (!t && document.querySelector('i[data-lucide]')) t = requestAnimationFrame(run); })
+      .observe(document.body, { childList: true, subtree: true });
   })();
 </script>
 <script type="module" src="js/main.js"></script>

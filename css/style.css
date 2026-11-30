@@ -20,7 +20,7 @@ button,input,select,textarea{font:inherit;color:inherit}
 [hidden]{display:none!important}
 ::selection{background:#d9a44155}
 *{scrollbar-width:thin;scrollbar-color:#3a3e52 transparent}
-svg.lucide{width:18px;height:18px;flex:none;vertical-align:-3px}
+svg.lucide{width:18px;height:18px;flex:none;vertical-align:-3px;pointer-events:none}
 .rot90 svg,svg.rot90{transform:rotate(90deg)}
 
 button:where(:not([class*="cl-"])){display:inline-flex;align-items:center;justify-content:center;gap:6px;background:linear-gradient(180deg,#232533,#1b1c27);border:1px solid var(--line2);border-radius:9px;padding:8px 12px;cursor:pointer;color:var(--text);transition:border-color .15s,background .15s,transform .05s,box-shadow .15s;box-shadow:0 1px 0 rgba(255,255,255,.04) inset}
