@@ -1,0 +1,16 @@
+# Mantém o servidor de tempo real (Render, plano grátis) acordado.
+# Reserva do keep-alive que o próprio servidor já faz: se ele reiniciar e dormir, isto o acorda.
+name: Manter servidor acordado
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Chamar /health
+        run: curl -fsS --retry 5 --retry-delay 20 --retry-all-errors --max-time 120 https://mesa-livre-realtime.onrender.com/health
