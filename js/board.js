@@ -82,6 +82,7 @@ export function createBoard(canvas, app) {
       ...t,
       name: t.name || (ch && ch.name) || '',
       img: t.img || (ch && ch.img) || null,
+      color: (ch && ch.color) || t.color,
       hp: ch ? ch.hp : t.hp, hpMax: ch ? ch.hpMax : t.hpMax,
     };
   }

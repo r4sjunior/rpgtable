@@ -58,13 +58,16 @@ export function attackCardHTML(m, S, me) {
     const def = me.gm ? tokenInfo(S, a.sid, r.id)?.def : null;
     return `<span class="atk-t ${r.hit ? 'hit' : 'miss'}">🎯 ${esc(r.name)}${def != null ? ` <small>(def ${def})</small>` : ''} · ${r.hit ? (r.crit ? 'CRÍTICO!' : 'acertou') : 'errou'}</span>`;
   }).join('')}</div>` : '';
-  const showDmg = a.dmg && (!res.length || a.hits);
+  const canDmg = !a.dmg && Array.isArray(a.results) && (!res.length || a.hits);
+  const mine = m.from === me.cid;
+  const dmgLine = a.dmg ? `<div class="atk-line">💥 Dano <b class="total dmg">${a.dmg.total}</b> ${rr(a.dmg)}${a.applied ? ' <span class="tag">aplicado</span>' : res.length ? ' <span class="tag">aplicando…</span>' : ''}</div>`
+    : canDmg ? (mine || me.gm ? `<button class="primary small atk-dmg" data-dmg="${m.id}">🎲 Rolar dano${a.dmgFormula ? ' (' + esc(a.atk.crit ? critFormula(a.dmgFormula) : a.dmgFormula) + ')' : ''}</button>`
+      : '<div class="hint">Aguardando a rolagem de dano…</div>') : '';
   return `<div class="atk-card">
     <div class="atk-head">⚔️ <b>${esc(a.name)}</b> ataca${a.weapon ? ` com <b>${esc(a.weapon)}</b>` : ''}${a.mode ? ` <small>(${a.mode === 'adv' ? 'vantagem' : 'desvantagem'})</small>` : ''}</div>
     <div class="atk-line">🎲 Ataque <b class="total ${a.atk.crit ? 'crit' : ''} ${a.atk.fumble ? 'fumble' : ''}">${a.atk.total}</b> ${rr(a.atk)}</div>
     ${targets}
-    ${showDmg ? `<div class="atk-line">💥 Dano <b class="total dmg">${a.dmg.total}</b> ${rr(a.dmg)}${a.applied ? ' <span class="tag">aplicado</span>' : ''}</div>` : ''}
-    ${me.gm && showDmg && res.length && !a.applied ? `<button class="small" data-apply="${m.id}">Aplicar dano</button>` : ''}
+    ${dmgLine}
   </div>`;
 }
 
@@ -219,15 +222,40 @@ export function initCombat(app) {
     const sid = app.sid(), ti = tokenInfo(S(), sid, tokenId);
     let atk;
     try { atk = parseAndRoll(formula + (mode ? ' ' + mode : '')); } catch (e) { return app.toast(e.message); }
-    let dr = null;
-    if (dmg) { try { dr = parseAndRoll(atk.crit ? critFormula(dmg) : dmg); } catch (e) { return app.toast('Dano: ' + e.message); } }
     const secret = me.gm && ti.t.hidden;
     app.post({
       kind: 'attack', speaker: ti.name,
-      attack: { tokenId, sid, name: ti.name, weapon, atk, dmg: dr, mode, targets: myTargets(sid) },
+      attack: { tokenId, sid, name: ti.name, weapon, atk, dmg: null, dmgFormula: dmg || '', mode, targets: myTargets(sid) },
       ...(secret ? { to: [S().gmCid] } : {}),
     }, { remoteOnly: true });
   }
+
+  // depois do acerto, quem atacou rola o dano; o Mestre tira dos PV dos alvos atingidos
+  function rollDamage(msgId) {
+    const m = S().chat.find(x => x.id === msgId), a = m && m.attack;
+    if (!a || a.dmg) return;
+    let f = a.dmgFormula;
+    if (!f) { f = prompt('Fórmula do dano (ex.: 1d8+3):', '1d6'); if (!f) return; }
+    let dr;
+    try { dr = parseAndRoll(a.atk.crit ? critFormula(f) : f); } catch (e) { return app.toast('Dano: ' + e.message); }
+    dr.label = 'Dano' + (a.weapon ? ' · ' + a.weapon : '');
+    app.dispatch({ type: 'attack.dmg', id: msgId, dmg: dr });
+  }
+
+  // botão flutuante para quem atacou: aparece no acerto, some quando o dano é rolado
+  function promptDamage(msgId) {
+    const m = S().chat.find(x => x.id === msgId), a = m && m.attack;
+    if (!a || m.from !== me.cid || a.dmg || !Array.isArray(a.results) || (a.results.length && !a.hits)) return;
+    let el = document.getElementById('dmg-prompt');
+    if (!el) { el = document.createElement('div'); el.id = 'dmg-prompt'; document.getElementById('app').appendChild(el); }
+    const f = a.dmgFormula ? (a.atk.crit ? critFormula(a.dmgFormula) : a.dmgFormula) : '';
+    el.dataset.id = msgId;
+    el.innerHTML = `<b>${a.atk.crit ? 'CRÍTICO!' : 'Acertou!'}</b> ${a.results.length ? esc(a.results.filter(r => r.hit).map(r => r.name).join(', ')) : ''}
+      <button class="primary" data-x="roll">🎲 Rolar dano${f ? ' (' + esc(f) + ')' : ''}</button><button class="small" data-x="close" title="Depois">✕</button>`;
+    el.querySelector('[data-x=roll]').onclick = () => { hidePrompt(); rollDamage(msgId); };
+    el.querySelector('[data-x=close]').onclick = hidePrompt;
+  }
+  function hidePrompt(id) { const el = document.getElementById('dmg-prompt'); if (el && (!id || el.dataset.id === id)) el.remove(); }
 
   function toggleTarget(id) {
     const L = (S().players[me.cid] && S().players[me.cid].targets) || [];
@@ -239,11 +267,9 @@ export function initCombat(app) {
   // ---------- aba de combate (Mestre) ----------
   const st = document.getElementById('init-start');
   if (st) st.onclick = startCombat;
-  const ad = document.getElementById('init-autodmg');
-  if (ad) ad.onchange = e => app.dispatch({ type: 'init.set', init: { ...S().initiative, autoDamage: e.target.checked } });
 
   return {
-    refresh(silent) { renderBar(); checkTurn(silent); if (ad) ad.checked = S().initiative.autoDamage !== false; if (st) st.hidden = !!S().initiative.active; },
-    openAttack, toggleTarget, clearTargets, nextTurn,
+    refresh(silent) { renderBar(); checkTurn(silent); if (st) st.hidden = !!S().initiative.active; },
+    openAttack, toggleTarget, clearTargets, nextTurn, rollDamage, promptDamage, hidePrompt,
   };
 }

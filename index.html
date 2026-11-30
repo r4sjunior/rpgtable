@@ -102,6 +102,7 @@
     <button data-tool="select" class="active" title="Selecionar e mover (V) · duplo clique abre o token · clique numa porta abre/fecha"><i data-lucide="hand"></i></button>
     <button data-tool="measure" title="Régua (R)"><i data-lucide="ruler"></i></button>
     <button data-tool="ping" title="Sinalizar ponto (P) · Mestre: Shift+clique puxa a vista de todos"><i data-lucide="map-pin"></i></button>
+    <button id="tb-token" class="gm-only tb-add" title="Novo token"><i data-lucide="user-plus"></i></button>
     <button data-tool="target" title="Marcar alvos para atacar (T com o mouse em cima) · clique no vazio limpa"><i data-lucide="crosshair"></i></button>
     <button data-tool="draw" title="Desenhar (D) · clique num desenho seu para apagar"><i data-lucide="pencil"></i></button>
     <button data-tool="tpl-circle" title="Área circular (clique numa área sua para apagar)"><i data-lucide="circle"></i></button>
@@ -184,7 +185,7 @@
     </div>
 
     <div class="tab" id="tab-sheets">
-      <div class="tab-head"><h3>Fichas</h3><button id="btn-new-sheet" class="small"><i data-lucide="plus"></i> Nova ficha</button></div>
+      <div class="tab-head"><h3>Fichas</h3><button id="btn-new-sheet" class="small gm-only"><i data-lucide="plus"></i> Nova ficha</button></div>
       <div id="sheet-list"></div>
     </div>
 
@@ -207,8 +208,7 @@
         <button id="init-roll-all" class="small"><i data-lucide="dices"></i> Rolar faltantes</button>
         <button id="init-clear" class="small danger">Encerrar</button>
       </div>
-      <label class="inline gm-only"><input type="checkbox" id="init-autodmg" checked> Aplicar o dano nos alvos automaticamente</label>
-      <p class="hint">Para atacar: marque o alvo com a mira (ou T com o mouse em cima), selecione o seu token e clique em Atacar. O acerto é comparado com a Defesa do alvo e o dano sai do PV dele. Todos veem os dados rolando.</p>
+      <p class="hint">Para atacar: marque o alvo com a mira (ou T com o mouse em cima), selecione o seu token e clique em Atacar. O acerto é comparado com a Defesa do alvo. Se acertar, aparece no chat o botão <b>Rolar dano</b>: o dano sai do PV do alvo. Todos veem os dados rolando.</p>
     </div>
 
     <div class="tab" id="tab-scenes">

@@ -49,7 +49,6 @@ const app = {
   dispatch, fx,
   peer: () => (host ? host.peer : client ? client.peer : null),
   clockOffset: 0,
-  applyDamage: id => { const m = S.chat.find(x => x.id === id); if (me.gm && m && m.attack && !m.attack.applied) damageOps(S, m).forEach(op => dispatch(op)); },
   discordSend: (p, now) => discordSend(p, now),
   netMode: () => (host || client) && (host || client).mode,
 };
@@ -223,11 +222,13 @@ function hostApply(op, from) {
     op = { ...op, msg: resolveAttack(S, JSON.parse(JSON.stringify(op.msg))) };
     applyLocal(op);
     broadcastOp(op, null);
-    const a = op.msg.attack;
-    if (S.initiative.autoDamage !== false && a.dmg && a.hits) {
-      const delay = diceWanted(S) ? 4200 : 300;
-      setTimeout(() => { const m = S.chat.find(x => x.id === op.msg.id); if (m && !m.attack.applied) damageOps(S, m).forEach(o => dispatch(o)); }, delay);
-    }
+    return;
+  }
+  if (op.type === 'attack.dmg') {
+    applyLocal(op);
+    broadcastOp(op, from);
+    // tira dos PV quando os dados param de rolar
+    setTimeout(() => { const m = S.chat.find(x => x.id === op.id); if (m && m.attack && m.attack.dmg && !m.attack.applied) damageOps(S, m).forEach(o => dispatch(o)); }, diceWanted(S) ? 2600 : 200);
     return;
   }
   applyLocal(op);
@@ -250,7 +251,7 @@ function broadcastOp(op, except) {
   for (const cid of host.online()) {
     if (cid === except && !['state.replace'].includes(op.type)) continue;
     if (op.type === 'chat.add') { if (chatVisible(op.msg, cid, false)) host.send(cid, { t: 'op', op }); continue; }
-    if (['chat.edit', 'chat.delete', 'chat.react', 'chat.patch'].includes(op.type)) {
+    if (['chat.edit', 'chat.delete', 'chat.react', 'chat.patch', 'attack.dmg'].includes(op.type)) {
       const m = S.chat.find(x => x.id === op.id);
       if (!m || chatVisible(m, cid, false)) host.send(cid, { t: 'op', op });
       continue;
@@ -309,7 +310,7 @@ function startClient(code, viaServer) {
         }
         case 'op': applyLocal(d.op); break;
         case 'journal': S.journal = d.journal; ui.refresh('journal'); break;
-        case 'chars': S.chars = d.chars; ui.refresh('chars'); board.markDirty(); break;
+        case 'chars': { const hb = hpSnapshot({ type: 'chars' }); S.chars = d.chars; ui.refresh('chars'); board.markDirty(); if (hb) showHpChange(hb); break; }
         case 'online': onlineList = d.list; ui && ui.refresh('players'); voice && voice.onPlayers(); break;
         case 'pong': { const now = Date.now(), rtt = now - d.c; if (rtt < 5000) app.clockOffset = d.h + rtt / 2 - now; break; }
         case 'fx':
@@ -336,8 +337,33 @@ function onFx(fx) {
 // ---------------- núcleo ----------------
 function applyLocal(op) {
   const prevActive = S.activeScene;
+  const hpBefore = hpSnapshot(op);
   S = applyOp(S, op);
   afterOp(op, prevActive);
+  if (hpBefore) showHpChange(hpBefore);
+}
+
+// PV dos tokens da cena antes de uma op que muda vida (para mostrar −dano / +cura no mapa)
+function tokenHp(t) { const ch = t.charId && S.chars[t.charId]; return Number(ch ? ch.hp : t.hp) || 0; }
+function hpSnapshot(op) {
+  if (!board || !S) return null;
+  const sc = S.scenes[app.sid()]; if (!sc) return null;
+  let ids = [];
+  if (op.type === 'token.update' && op.patch && 'hp' in op.patch && op.sid === app.sid()) ids = [op.id];
+  else if (op.type === 'char.update' && op.patch && 'hp' in op.patch) ids = Object.values(sc.tokens).filter(t => t.charId === op.id).map(t => t.id);
+  else if (op.type === 'chars') ids = Object.values(sc.tokens).filter(t => t.charId).map(t => t.id);
+  if (!ids.length) return null;
+  const m = new Map();
+  ids.forEach(id => sc.tokens[id] && m.set(id, tokenHp(sc.tokens[id])));
+  return m;
+}
+function showHpChange(before) {
+  const sc = S.scenes[app.sid()]; if (!sc) return;
+  for (const [id, old] of before) {
+    const t = sc.tokens[id]; if (!t) continue;
+    const d = tokenHp(t) - old;
+    if (d) board.floatText(id, (d > 0 ? '+' : '−') + Math.abs(d), d > 0 ? '#5fca7d' : '#ff5a4f');
+  }
 }
 
 function dispatch(op, opts = {}) {
@@ -376,6 +402,7 @@ function afterOp(op, prevActive) {
   if (t === 'chat.add') { if (chatVisible(op.msg, me.cid, me.gm)) { ui.appendChat(op.msg); showDice(op.msg); } if (me.gm && !op.msg.to) toDiscord(op.msg); }
   if (t === 'chat.clear' || t.startsWith('channel.')) ui.refresh('chat');
   if (['chat.edit', 'chat.delete', 'chat.react', 'chat.patch'].includes(t)) ui.updateMsg(op.id);
+  if (t === 'attack.dmg') { ui.updateMsg(op.id); combat.hidePrompt(op.id); showDmgDice(op); if (me.gm) toDiscordDmg(op); }
   if (t.startsWith('music.')) music && music.onOp();
   if (t === 'asset.add') music && music.assetArrived();
   if (t.startsWith('vchan.')) voice && voice.refresh();
@@ -397,12 +424,10 @@ function showDice(m) {
   const a = m.attack;
   const floatsNow = () => {
     if (!a || !a.results || !board) return;
-    for (const r of a.results) {
-      if (!r.hit) board.floatText(r.id, 'errou', '#d7d7d7');
-      else board.floatText(r.id, a.dmg ? '−' + a.dmg.total : (r.crit ? 'CRÍTICO' : 'acertou'), r.crit ? '#ffd34d' : '#ff5a4f');
-    }
+    for (const r of a.results) board.floatText(r.id, r.hit ? (r.crit ? 'CRÍTICO!' : 'acertou!') : 'errou', r.hit ? '#ffd34d' : '#d7d7d7');
   };
-  if (!(m.roll || a) || !diceWanted(S)) { floatsNow(); return; }
+  const after = () => { floatsNow(); if (a) combat.promptDamage(m.id); };
+  if (!(m.roll || a) || !diceWanted(S)) { after(); return; }
   const color = (S.players[m.from] && S.players[m.from].color) || m.color || '#e0a43a';
   const who = esc(m.speaker || (S.players[m.from] && S.players[m.from].name) || '');
   let rolls, captions;
@@ -415,10 +440,19 @@ function showDice(m) {
     const verdict = res.length ? (a.hits ? (a.atk.crit ? 'CRÍTICO!' : 'ACERTOU!') : 'ERROU!') : '';
     rolls = [a.atk];
     captions = [{ html: `<b>${a.atk.total}</b><span>${esc(a.weapon || 'Ataque')} · ${who}</span>${verdict ? `<em>${verdict}</em>` : ''}`, cls: res.length ? (a.hits ? (a.atk.crit ? 'crit' : 'hit') : 'fumble') : '' }];
-    if (a.dmg && hit) { rolls.push(a.dmg); captions.push({ html: `<b>${a.dmg.total}</b><span>de dano</span>`, cls: 'dmg' }); }
+    void hit;
   }
   ui.markRolling(m.id, true);
-  throwDice(rolls, { color, captions }).catch(e => console.warn(e)).finally(() => { ui.markRolling(m.id, false); floatsNow(); });
+  throwDice(rolls, { color, captions }).catch(e => console.warn(e)).finally(() => { ui.markRolling(m.id, false); after(); });
+}
+
+function showDmgDice(op) {
+  const m = S.chat.find(x => x.id === op.id);
+  if (!m || !op.dmg || !diceWanted(S)) return;
+  const color = (S.players[m.from] && S.players[m.from].color) || m.color || '#e0a43a';
+  ui.markRolling(m.id, true);
+  throwDice([op.dmg], { color, captions: [{ html: `<b>${op.dmg.total}</b><span>de dano · ${esc(m.attack.weapon || m.attack.name)}</span>`, cls: 'dmg' }] })
+    .catch(e => console.warn(e)).finally(() => ui.markRolling(m.id, false));
 }
 
 // ---------------- Discord (webhook, pelo navegador do Mestre) ----------------
@@ -454,13 +488,19 @@ function toDiscord(m) {
     const a = m.attack, res = a.results || [];
     const lines = [`Ataque **${a.atk.total}** \`${a.atk.formula}\``];
     res.forEach(r => lines.push(`🎯 ${r.name}: ${r.hit ? (r.crit ? '**CRÍTICO**' : '**acertou**') : 'errou'}`));
-    if (a.dmg && (!res.length || a.hits)) lines.push(`💥 Dano **${a.dmg.total}** \`${a.dmg.formula}\``);
     discordSend({ embeds: [{ color: hexInt(m.color), title: `⚔️ ${a.name} ataca${a.weapon ? ' com ' + a.weapon : ''}`, description: lines.join('\n') }] });
   } else if (m.kind === 'system' && cfg.combat !== false && /^(⚔️|▶|🏳️)/u.test(m.text || '')) {
     discordSend({ content: m.text });
   } else if (cfg.chat && (m.kind === 'text' || m.kind === 'emote') && m.text && (m.ch || 'mesa') === 'mesa') {
     discordSend({ content: m.kind === 'emote' ? `*${who} ${m.text}*` : `**${who}:** ${m.text}` });
   }
+}
+
+function toDiscordDmg(op) {
+  const cfg = lsGet('ml.discord', {}), m = S.chat.find(x => x.id === op.id);
+  if (!cfg.url || cfg.combat === false || !m || m.to) return;
+  const hits = (m.attack.results || []).filter(r => r.hit).map(r => r.name).join(', ');
+  discordSend({ embeds: [{ color: hexInt(m.color), title: `💥 ${m.attack.name} causa ${op.dmg.total} de dano${hits ? ' em ' + hits : ''}`, description: `\`${op.dmg.formula}\` ${describeRoll(op.dmg).replace(/~(\d+)~/g, '~~$1~~')}` }] });
 }
 
 function refreshModules(silent) {

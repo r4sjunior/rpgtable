@@ -27,7 +27,7 @@ export function newCampaign() {
     v: 2, name: 'Minha campanha', activeScene: sc.id,
     scenes: { [sc.id]: sc },
     chars: {}, journal: {}, assets: {}, players: {},
-    initiative: { list: [], turn: 0, round: 1, active: false, autoDamage: true },
+    initiative: { list: [], turn: 0, round: 1, active: false },
     chat: [],
     channels: [{ id: 'mesa', name: 'mesa' }, { id: 'off', name: 'fora-do-jogo' }],
     voiceChannels: [{ id: 'v1', name: 'Mesa' }, { id: 'v2', name: 'Conversa paralela' }],
@@ -50,7 +50,7 @@ export function newChar(owner = null) {
     hp: 10, hpMax: 10, ac: 10, speed: 9, npc: false,
     attrs: { FOR: 10, DES: 10, CON: 10, INT: 10, SAB: 10, CAR: 10 },
     rolls: [{ name: 'Espada', formula: '1d20+3', dmg: '1d8+1' }, { name: 'Percepção', formula: '1d20+1' }],
-    skills: '', inventory: '', notes: '',
+    skills: '', inventory: '', notes: '', bio: '', color: null,
   };
 }
 
@@ -108,6 +108,7 @@ export function applyOp(S, op) {
       if (!r[op.emoji].length) delete r[op.emoji];
       break;
     }
+    case 'attack.dmg': { const m = findMsg(S, op.id); if (m && m.attack && !m.attack.dmg) m.attack.dmg = op.dmg; break; }
     case 'chat.patch': { const m = findMsg(S, op.id); if (m) deepAssign(m, op.patch); break; }
     case 'channel.add': if (!S.channels.find(c => c.id === op.ch.id)) S.channels.push(op.ch); break;
     case 'channel.remove': if (op.id !== 'mesa') { S.channels = S.channels.filter(c => c.id !== op.id); S.chat = S.chat.filter(m => m.ch !== op.id); } break;
@@ -178,7 +179,7 @@ export function canDo(S, op, cid) {
   switch (op.type) {
     case 'token.update': {
       const t = sc && sc.tokens[op.id];
-      return ownsToken(t, cid) && onlyKeys(op.patch, ['x', 'y', 'hp', 'hpMax', 'conds']);
+      return ownsToken(t, cid) && onlyKeys(op.patch, ['x', 'y', 'hp', 'hpMax', 'conds', 'img', 'color']);
     }
     case 'wall.update': {
       const w = sc && sc.walls[op.id];
@@ -198,9 +199,14 @@ export function canDo(S, op, cid) {
     case 'music.remove': { const t = S.music.queue.find(x => x.id === op.id); return !!t && (t.by === cid || S.music.djAll); }
     case 'music.set': return S.music.djAll && onlyKeys(op.patch, ['cur', 'playing', 'pos', 'at']);
     case 'init.next': { const e = currentTurn(S); const t = e && S.scenes[e.sid] && S.scenes[e.sid].tokens[e.tokenId]; return !!t && ownsToken(t, cid); }
-    case 'char.add': return op.char && op.char.owner === cid && !op.char.npc;
+    case 'char.add': return false; // só o Mestre cria fichas
     case 'char.update': return S.chars[op.id] && S.chars[op.id].owner === cid && !('owner' in op.patch) && !('npc' in op.patch);
-    case 'char.remove': return S.chars[op.id] && S.chars[op.id].owner === cid;
+    case 'char.remove': return false;
+    case 'attack.dmg': {
+      const m = findMsg(S, op.id), a = m && m.attack;
+      return !!a && m.from === cid && !a.dmg && Array.isArray(a.results) && (a.hits > 0 || !a.results.length)
+        && !!op.dmg && typeof op.dmg.total === 'number' && Array.isArray(op.dmg.parts);
+    }
     case 'asset.add': return typeof op.data === 'string' && op.data.length < 12_000_000;
     case 'player.update': return op.cid === cid && onlyKeys(op.patch, ['name', 'color', 'targets', 'voice'])
       && (!op.patch.targets || (Array.isArray(op.patch.targets) && op.patch.targets.length <= 20));
@@ -228,7 +234,11 @@ export function viewFor(S, cid) {
   v.chat = S.chat.filter(m => chatVisible(m, cid, false));
   v.journal = {};
   for (const k in S.journal) if (journalVisible(S.journal[k], cid, false)) v.journal[k] = S.journal[k];
+  // o jogador recebe só a ficha completa que o Mestre liberou para ele; das outras, o básico para os tokens
   v.chars = {};
-  for (const k in S.chars) if (!S.chars[k].npc || S.chars[k].owner === cid) v.chars[k] = S.chars[k];
+  for (const k in S.chars) {
+    const c = S.chars[k];
+    v.chars[k] = c.owner === cid ? c : { id: c.id, name: c.name, img: c.img, color: c.color || null, hp: c.hp, hpMax: c.hpMax, owner: c.owner, npc: !!c.npc, stub: true, attrs: { DES: c.attrs && c.attrs.DES }, rolls: [] };
+  }
   return v;
 }

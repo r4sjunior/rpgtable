@@ -427,3 +427,14 @@ body:not(.gm) .gm-only{display:none!important}
 #lb-auth{display:flex;flex-direction:column;align-items:center}
 #lb-signin{width:min(400px,100%);margin:10px auto}
 #lb-signin .cl-cardBox{width:100%}
+#token-panel .tp-hp{display:inline-flex;align-items:center;gap:5px;color:#ff7a6a}
+#token-panel .tp-delta{display:inline-flex;align-items:center;gap:4px;padding-left:6px;border-left:1px solid var(--line2)}
+#token-panel .tp-delta input.num{width:58px}
+#token-panel button.dmg{color:#ff8a76;border-color:#5a2a24}
+#token-panel button.heal{color:#7fe09a;border-color:#24543a}
+.atk-dmg{margin-top:4px;align-self:flex-start}
+#toolbar button.tb-add{color:var(--accent-hi)}
+#dmg-prompt{position:absolute;left:calc((100% - 340px) / 2);bottom:84px;transform:translateX(-50%);z-index:8;display:flex;align-items:center;gap:10px;padding:10px 12px 10px 16px;border-radius:14px;background:linear-gradient(180deg,#2a1d0e,#1a1209);border:1px solid #a8742a;box-shadow:0 12px 40px rgba(0,0,0,.6),0 0 30px rgba(217,164,65,.25);animation:pop .2s ease;white-space:nowrap}
+#dmg-prompt b{font-family:var(--display);color:var(--accent-hi);letter-spacing:.06em}
+#app:has(#sidebar.closed) #dmg-prompt{left:50%}
+@media (max-width:700px){#dmg-prompt{left:8px;right:8px;transform:none;bottom:auto;top:110px;white-space:normal;flex-wrap:wrap}}

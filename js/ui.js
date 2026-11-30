@@ -220,8 +220,8 @@ export function initUI(app) {
     if (e.target.closest('.spoiler')) { e.target.closest('.spoiler').classList.toggle('show'); return; }
     const jump = e.target.closest('[data-jump]');
     if (jump) { const t = log.querySelector(`[data-id="${CSS.escape(jump.dataset.jump)}"]`); if (t) { t.scrollIntoView({ block: 'center', behavior: 'smooth' }); t.classList.add('flash'); setTimeout(() => t.classList.remove('flash'), 1200); } return; }
-    const ap = e.target.closest('[data-apply]');
-    if (ap) { if (app.applyDamage) app.applyDamage(ap.dataset.apply); return; }
+    const dm = e.target.closest('[data-dmg]');
+    if (dm) { dm.disabled = true; app.combat.rollDamage(dm.dataset.dmg); return; }
     const im = e.target.closest('.chat-img');
     if (im) { const h = $('#handout'); h.innerHTML = `<div class="ho"><img src="${im.src}"></div>`; h.hidden = false; h.onclick = () => { h.hidden = true; }; return; }
     const rc = e.target.closest('[data-react]');
@@ -347,25 +347,33 @@ export function initUI(app) {
   $('#chat-input').addEventListener('blur', () => setTimeout(closeMention, 150));
 
   // ---------------- FICHAS ----------------
+  let releasedSeen = null;
   function renderSheets() {
-    const list = Object.values(S().chars).sort((a, b) => a.name.localeCompare(b.name));
+    const list = Object.values(S().chars).filter(c => me.gm || (c.owner === me.cid && !c.stub)).sort((a, b) => a.name.localeCompare(b.name));
+    // avisa o jogador quando o Mestre libera uma ficha nova
+    if (!me.gm) {
+      const ids = new Set(list.map(c => c.id));
+      if (releasedSeen) for (const c of list) if (!releasedSeen.has(c.id)) { toast(`O Mestre liberou a ficha de ${c.name} para você!`); $('#tabs [data-tab=sheets]').classList.add('notify'); }
+      releasedSeen = ids;
+    }
     $('#sheet-list').innerHTML = list.length ? list.map(c => `
       <div class="item" data-id="${c.id}">
         ${c.img && assetSrc(c.img) ? `<img src="${assetSrc(c.img)}" class="sheet-portrait" style="width:34px;height:34px">` : '<span class="dot" style="--c:var(--accent2)"></span>'}
         <span class="grow"><b>${esc(c.name)}</b><br><span class="hint">${esc(c.concept || '')} ${c.npc ? '· PdM' : c.owner ? '· ' + esc(playerName(c.owner)) : ''}</span></span>
         <span class="tag">PV ${c.hp}/${c.hpMax}</span>
-      </div>`).join('') : '<p class="hint">Nenhuma ficha ainda.</p>';
+      </div>`).join('') : `<p class="hint">${me.gm ? 'Nenhuma ficha ainda. Crie as fichas e, em cada uma, escolha o jogador em "Liberar para".' : 'O Mestre ainda não liberou uma ficha para você. Quando liberar, ela aparece aqui e você pode personalizar o seu personagem.'}</p>`;
     $$('#sheet-list .item').forEach(el => el.onclick = () => openSheet(el.dataset.id));
   }
+  $('#tabs [data-tab=sheets]').addEventListener('click', e => e.currentTarget.classList.remove('notify'));
   $('#btn-new-sheet').onclick = () => {
-    const c = newChar(me.gm ? null : me.cid);
-    if (!me.gm) c.name = me.name;
+    if (!me.gm) return;
+    const c = newChar(null);
     app.dispatch({ type: 'char.add', char: c });
     openSheet(c.id);
   };
 
   function openSheet(id) {
-    const c = S().chars[id]; if (!c) return;
+    const c = S().chars[id]; if (!c || c.stub || (!me.gm && c.owner !== me.cid)) return;
     const ed = canEditChar(c), dis = ed ? '' : 'disabled';
     const players = Object.entries(S().players).filter(([k]) => k !== S().gmCid);
     const body = openModal(`
@@ -398,12 +406,15 @@ export function initUI(app) {
       <h3>Perícias e habilidades</h3><textarea data-f="skills" ${dis}>${esc(c.skills)}</textarea>
       <h3>Inventário</h3><textarea data-f="inventory" ${dis}>${esc(c.inventory)}</textarea>
       <h3>Anotações</h3><textarea data-f="notes" ${dis}>${esc(c.notes)}</textarea>
+      <h3>Aparência e história</h3><textarea data-f="bio" ${dis} placeholder="Como o personagem é, de onde veio, o que procura…">${esc(c.bio || '')}</textarea>
+      <div class="row"><label style="flex:0">Cor no mapa <input type="color" data-f="color" value="${esc(c.color || (c.owner && S().players[c.owner]?.color) || '#3fa7a0')}" ${dis}></label>
+        <span class="hint" style="flex:1">O retrato e a cor aparecem no token do personagem.</span></div>
       ${me.gm ? `<h3>Mestre</h3><div class="row">
-        <label>Dono <select data-f="owner"><option value="">— ninguém —</option>${players.map(([k, p]) => `<option value="${k}" ${c.owner === k ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
+        <label>Liberar para o jogador <select data-f="owner"><option value="">— só o Mestre —</option>${players.map(([k, p]) => `<option value="${k}" ${c.owner === k ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
         <label class="inline" style="flex:0"><input type="checkbox" data-f="npc" ${c.npc ? 'checked' : ''}> PdM secreto</label></div>` : ''}
       <div class="row" style="margin-top:14px">
         ${me.gm ? '<button id="sh-token" class="primary">Colocar token na cena</button>' : ''}
-        ${ed ? '<button id="sh-del" class="danger">Excluir ficha</button>' : ''}
+        ${me.gm ? '<button id="sh-del" class="danger">Excluir ficha</button>' : ''}
       </div>`, { kind: 'sheet', id });
 
     const upd = patch => app.dispatch({ type: 'char.update', id, patch });
@@ -451,12 +462,70 @@ export function initUI(app) {
   }
 
   // ---------------- TOKENS ----------------
+  function openNewToken() {
+    const players = Object.entries(S().players).filter(([k]) => k !== S().gmCid);
+    const chars = Object.values(S().chars).sort((a, b) => a.name.localeCompare(b.name));
+    let img = null;
+    const body = openModal(`<h3>Novo token</h3>
+      <label>Ficha do personagem (opcional) <select data-n="char"><option value="">— token avulso (monstro, PdM…) —</option>${chars.map(c => `<option value="${c.id}">${esc(c.name)}${c.owner ? ' · ' + esc(playerName(c.owner)) : ''}</option>`).join('')}</select></label>
+      <div class="row"><label>Nome <input data-n="name" placeholder="Goblin"></label><label style="flex:0">Cor <input type="color" data-n="color" value="#b33a3a"></label></div>
+      <div class="row">
+        <label>PV <input type="number" data-n="hp" value="10" min="0"></label>
+        <label>Defesa <input type="number" data-n="ac" value="12"></label>
+        <label>Tamanho <select data-n="size"><option value="0.5">Miúdo</option><option value="1" selected>Médio (1 quadrado)</option><option value="2">Grande (2×2)</option><option value="3">Enorme (3×3)</option><option value="4">Imenso (4×4)</option></select></label>
+      </div>
+      <div class="row"><label class="file-btn"><i data-lucide="image"></i> Imagem<input type="file" accept="image/*" data-n="img"></label><span class="hint" data-n="imgok"></span></div>
+      <h3>Donos (quem pode mover)</h3>
+      <div class="cond-grid">${players.map(([k, p]) => `<label><input type="checkbox" data-own="${k}"> ${esc(p.name)}</label>`).join('') || '<span class="hint">Nenhum jogador entrou ainda.</span>'}</div>
+      <label class="inline"><input type="checkbox" data-n="hidden"> Começar escondido dos jogadores</label>
+      <div class="row"><label style="flex:0;min-width:90px">Quantidade <input type="number" data-n="qty" value="1" min="1" max="20"></label>
+        <button class="primary big" data-n="ok" style="flex:1"><i data-lucide="user-plus"></i> Colocar no mapa</button></div>`);
+    const N = k => body.querySelector(`[data-n=${k}]`);
+    N('char').onchange = () => {
+      const c = S().chars[N('char').value];
+      if (!c) return;
+      N('name').value = c.name; N('hp').value = c.hpMax; N('ac').value = c.ac;
+      N('color').value = c.color || (c.owner && S().players[c.owner]?.color) || '#3fa7a0';
+      body.querySelectorAll('[data-own]').forEach(x => { x.checked = x.dataset.own === c.owner; });
+    };
+    N('img').onchange = async e => { if (!e.target.files[0]) return; img = await pickImage(e.target.files[0], 512); N('imgok').textContent = '✔ imagem pronta'; };
+    N('ok').onclick = () => {
+      const charId = N('char').value || null, ch = charId && S().chars[charId];
+      const hp = Math.max(0, Number(N('hp').value) || 0), qty = Math.min(20, Math.max(1, Number(N('qty').value) || 1));
+      const owners = $$('[data-own]:checked', body).map(x => x.dataset.own);
+      const base = N('name').value.trim() || (ch ? ch.name : 'Token');
+      for (let i = 0; i < qty; i++) {
+        const t = addToken({
+          name: ch ? '' : (qty > 1 ? `${base} ${i + 1}` : base), charId, color: N('color').value, size: Number(N('size').value) || 1,
+          hp, hpMax: hp, ac: Number(N('ac').value) || 10, img, owners, vision: owners.length > 0, hidden: N('hidden').checked,
+        });
+        void t;
+      }
+      if (ch && owners.length && ch.owner !== owners[0]) app.dispatch({ type: 'char.update', id: ch.id, patch: { owner: owners[0] } });
+      closeModal();
+      toast(qty > 1 ? `${qty} tokens colocados no mapa.` : 'Token colocado no mapa.');
+    };
+    N('name').focus();
+  }
+  if ($('#tb-token')) $('#tb-token').onclick = openNewToken;
+
   function addToken(extra = {}) {
     const sc = S().scenes[app.sid()], g = sc.grid.size;
     const c = app.board.worldCenter();
     const size = extra.size || 1;
-    const x = Math.round((c.x - size * g / 2 - sc.grid.ox) / g) * g + sc.grid.ox;
-    const y = Math.round((c.y - size * g / 2 - sc.grid.oy) / g) * g + sc.grid.oy;
+    let x = Math.round((c.x - size * g / 2 - sc.grid.ox) / g) * g + sc.grid.ox;
+    let y = Math.round((c.y - size * g / 2 - sc.grid.oy) / g) * g + sc.grid.oy;
+    // procura o espaço livre mais perto do centro da vista (em espiral)
+    const busy = (px, py) => Object.values(sc.tokens).some(o => {
+      const os = (o.size || 1) * g;
+      return px < o.x + os - 1 && px + size * g > o.x + 1 && py < o.y + os - 1 && py + size * g > o.y + 1;
+    });
+    if (busy(x, y)) {
+      found: for (let r = 1; r < 12; r++) for (let dx = -r; dx <= r; dx++) for (let dy = -r; dy <= r; dy++) {
+        if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+        if (!busy(x + dx * g, y + dy * g)) { x += dx * g; y += dy * g; break found; }
+      }
+    }
     const t = { id: uid('tk'), name: 'Token', x, y, size, color: '#b33a3a', img: null, hp: 10, hpMax: 10, owners: [], hidden: false, vision: false, sight: 0, light: 0, conds: [], z: Date.now(), ...extra };
     app.dispatch({ type: 'token.add', sid: app.sid(), token: t });
     app.board.sel.clear(); app.board.sel.add(t.id); app.onSel();
@@ -488,9 +557,10 @@ export function initUI(app) {
       const t = sc.tokens[ids[0]], v = tokenView(t), ctl = me.gm || ownsToken(t, me.cid);
       panel.innerHTML = `
         <span class="tp-name">${esc(v.name)}</span>
-        ${ctl && v.hpMax > 0 ? `<button class="small" data-a="hp-">−</button><input class="num" type="number" data-a="hp" value="${v.hp}"><span class="hint">/ ${v.hpMax}</span><button class="small" data-a="hp+">+</button>` : ''}
+        ${ctl && v.hpMax > 0 ? `<span class="tp-hp"><i data-lucide="heart"></i><input class="num" type="number" data-a="hp" value="${v.hp}" title="PV atual"><span class="hint">/ ${v.hpMax}</span></span>
+          <span class="tp-delta"><input class="num" type="number" min="1" data-a="amt" placeholder="qtd" title="Quantidade"><button class="small dmg" data-a="dmg" title="Tirar PV (dano)">− Dano</button><button class="small heal" data-a="heal" title="Somar PV (cura)">+ Cura</button></span>` : ''}
         ${ctl ? '<button class="small" data-a="conds" title="Condições"><i data-lucide="tag"></i></button>' : ''}
-        ${v.ch && (me.gm || !v.ch.npc) ? '<button class="small" data-a="sheet" title="Ficha"><i data-lucide="scroll-text"></i></button>' : ''}
+        ${v.ch && !v.ch.stub && (me.gm || v.ch.owner === me.cid) ? '<button class="small" data-a="sheet" title="Ficha"><i data-lucide="scroll-text"></i></button>' : ''}
         ${ctl ? '<button class="small" data-a="init" title="Rolar iniciativa"><i data-lucide="zap"></i></button><button class="small primary" data-a="attack" title="Atacar os alvos marcados"><i data-lucide="sword"></i> Atacar</button>' : ''}
         <button class="small ${isTarget(t.id) ? 'on' : ''}" data-a="target" title="Marcar como alvo (T)"><i data-lucide="crosshair"></i></button>
         ${me.gm ? `<button class="small" data-a="hide" title="Ocultar dos jogadores">${t.hidden ? '<i data-lucide="eye-off"></i>' : '<i data-lucide="eye"></i>'}</button>
@@ -498,11 +568,9 @@ export function initUI(app) {
           <button class="small" data-a="edit" title="Editar"><i data-lucide="square-pen"></i></button>
           <button class="small danger" data-a="del" title="Apagar"><i data-lucide="trash-2"></i></button>` : ''}`;
       const hpIn = $('[data-a=hp]', panel);
-      if (hpIn) hpIn.onchange = () => {
-        // aceita "-5" ou "+3" como dano/cura relativos
-        const raw = hpIn.value.trim();
-        setTokenHp(t, Number(raw));
-      };
+      if (hpIn) hpIn.onchange = () => setTokenHp(t, Math.max(0, Number(hpIn.value) || 0));
+      const amt = $('[data-a=amt]', panel);
+      if (amt) amt.onkeydown = e => { if (e.key === 'Enter') tokenAction(e.shiftKey ? 'heal' : 'dmg', ids); };
     }
     panel.querySelectorAll('button[data-a]').forEach(b => b.onclick = () => tokenAction(b.dataset.a, ids));
   }
@@ -510,7 +578,14 @@ export function initUI(app) {
   function tokenAction(a, ids) {
     const sid = app.sid(), sc = S().scenes[sid], t = sc.tokens[ids[0]];
     switch (a) {
-      case 'hp-': case 'hp+': { const v = tokenView(t); setTokenHp(t, v.hp + (a === 'hp+' ? 1 : -1)); break; }
+      case 'dmg': case 'heal': {
+        const n = Math.abs(Number($('#token-panel [data-a=amt]')?.value) || 0);
+        if (!n) { toast('Digite a quantidade de PV.'); return; }
+        const v = tokenView(t);
+        setTokenHp(t, a === 'dmg' ? Math.max(0, v.hp - n) : Math.min(v.hpMax || Infinity, v.hp + n));
+        break;
+      }
+      case 'del': if (!confirm(`Apagar o token "${tokenView(t).name}"?`)) return; app.dispatch({ type: 'token.remove', sid, id: t.id }); app.board.clearSel(); break;
       case 'conds': openConds(t.id); break;
       case 'sheet': openSheet(t.charId); break;
       case 'init': rollInit(t); break;
@@ -519,10 +594,9 @@ export function initUI(app) {
       case 'hide': app.dispatch({ type: 'token.update', sid, id: t.id, patch: { hidden: !t.hidden } }); break;
       case 'front': app.dispatch({ type: 'token.update', sid, id: t.id, patch: { z: Date.now() } }); break;
       case 'edit': openTokenEdit(t.id); break;
-      case 'del': app.dispatch({ type: 'token.remove', sid, id: t.id }); app.board.clearSel(); break;
       case 'hideall': { const h = !sc.tokens[ids[0]].hidden; ids.forEach(id => app.dispatch({ type: 'token.update', sid, id, patch: { hidden: h } })); break; }
       case 'initall': ids.forEach(id => addInitEntry(sc.tokens[id])); break;
-      case 'delall': ids.forEach(id => app.dispatch({ type: 'token.remove', sid, id })); app.board.clearSel(); break;
+      case 'delall': if (!confirm(`Apagar ${ids.length} tokens?`)) return; ids.forEach(id => app.dispatch({ type: 'token.remove', sid, id })); app.board.clearSel(); break;
     }
     renderTokenPanel();
   }
@@ -593,7 +667,8 @@ export function initUI(app) {
   app.openToken = id => {
     const t = S().scenes[app.sid()].tokens[id]; if (!t) return;
     if (me.gm) return openTokenEdit(id);
-    if (t.charId && S().chars[t.charId]) return openSheet(t.charId);
+    const ch = t.charId && S().chars[t.charId];
+    if (ch && !ch.stub && ch.owner === me.cid) return openSheet(t.charId);
   };
 
   // ---------------- INICIATIVA ----------------
