@@ -130,3 +130,10 @@ setInterval(() => {
 }, 30000);
 
 server.listen(PORT, () => console.log('Mesa Livre realtime na porta ' + PORT));
+
+// Mantém o serviço acordado no plano grátis do Render (ele dorme após 15 min sem acesso externo).
+// A chamada passa pelo endereço público, então conta como acesso. 750 h/mês cobrem um serviço o mês todo.
+const SELF = process.env.KEEPALIVE_URL || process.env.RENDER_EXTERNAL_URL;
+if (SELF && process.env.KEEPALIVE !== 'off') {
+  setInterval(() => { fetch(SELF.replace(/\/$/, '') + '/health').catch(() => {}); }, 10 * 60 * 1000);
+}

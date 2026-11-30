@@ -64,21 +64,22 @@ const rtWake = (async () => {
   }
   if (!rtUrl && location.protocol === 'https:') rtUrl = RT_DEFAULT;
   if (!rtUrl || rtUrl === 'off') return false;
-  const ok = await wakeServer(rtUrl);
+  const ok = await wakeServer(rtUrl, 150000);
   if (ok) setRealtime(rtUrl);
   return ok;
 })();
 async function useServer() {
   let done = false;
-  const t = setTimeout(() => { if (!done) lobbyStatus('Acordando o servidor… no plano grátis isso leva até 1 minuto na primeira vez.'); }, 2500);
+  const t0 = Date.now();
+  const tick = setInterval(() => { if (!done && Date.now() - t0 > 2000) lobbyStatus(`Acordando o servidor… ${Math.round((Date.now() - t0) / 1000)} s (no plano grátis pode levar até 2 minutos)`); }, 1000);
   let ok = await rtWake;
   // se a página ficou aberta e o servidor dormiu (ou falhou ao abrir), tenta acordar de novo agora
   if (!ok && rtUrl && rtUrl !== 'off') {
-    lobbyStatus('Acordando o servidor… no plano grátis isso leva até 1 minuto.');
-    ok = await wakeServer(rtUrl, 70000);
+    ok = await wakeServer(rtUrl, 150000);
     if (ok) setRealtime(rtUrl);
   }
-  done = true; clearTimeout(t);
+  done = true; clearInterval(tick);
+  if (!ok && rtUrl && rtUrl !== 'off') lobbyStatus('O servidor não respondeu a tempo: abrindo por conexão direta (P2P).');
   return ok;
 }
 
