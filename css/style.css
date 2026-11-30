@@ -149,3 +149,7 @@ input[type=range]{padding:0}
   #toolbar{top:54px;max-height:calc(100% - 120px)}
   #toolbar button{width:36px;height:36px;font-size:16px}
 }
+#lb-signin{display:flex;justify-content:center;margin:10px 0}
+#lb-signin>*{margin:0 auto}
+#lb-user,#user-btn{display:flex;align-items:center}
+#lb-user:empty,#user-btn:empty{display:none}

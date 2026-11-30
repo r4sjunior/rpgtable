@@ -32,8 +32,10 @@ function makePeer(id) {
 
 // ---------------- MESTRE ----------------
 export class Host {
-  constructor({ code, onMessage, onJoin, onLeave, onStatus }) {
+  constructor({ code, onMessage, onJoin, onLeave, onStatus, verify }) {
+    // verify(hello) -> Promise<{ cid, name, ... }> ; lança erro para recusar a entrada
     Object.assign(this, { code, onMessage, onJoin, onLeave, onStatus });
+    this.verify = verify || (async hello => ({ ...hello, cid: String(hello.cid || '').slice(0, 40) }));
     this.conns = new Map(); // cid -> conn
     this.attempts = 0;
     this.start();
@@ -60,16 +62,24 @@ export class Host {
     });
   }
   accept(conn) {
-    let cid = null;
-    conn.on('data', data => {
+    let cid = null, checking = false;
+    conn.on('data', async data => {
       if (!data || typeof data !== 'object') return;
       if (data.t === 'hello') {
-        cid = String(data.cid || '').slice(0, 40);
-        if (!cid) return conn.close();
+        if (cid || checking) return;
+        checking = true;
+        let who;
+        try { who = await this.verify(data); } catch (e) {
+          try { conn.send({ t: 'denied', reason: e.message || 'Entrada recusada.' }); } catch {}
+          setTimeout(() => conn.close(), 500);
+          return;
+        } finally { checking = false; }
+        if (!who || !who.cid) return conn.close();
+        cid = who.cid;
         const old = this.conns.get(cid);
         if (old && old !== conn) old.close();
         this.conns.set(cid, conn);
-        this.onJoin(cid, data, conn);
+        this.onJoin(cid, who, conn);
         return;
       }
       if (cid) this.onMessage(cid, data);
@@ -85,6 +95,7 @@ export class Host {
 
 // ---------------- JOGADOR ----------------
 export class Client {
+  // hello pode ser um objeto ou uma função assíncrona (para buscar um token de login novo a cada conexão)
   constructor({ code, hello, onMessage, onStatus, onFail }) {
     Object.assign(this, { code, hello, onMessage, onStatus, onFail });
     this.everConnected = false;
@@ -105,13 +116,17 @@ export class Client {
     const conn = this.peer.connect(PREFIX + this.code, { reliable: true });
     this.conn = conn;
     const timer = setTimeout(() => { if (!conn.open) { conn.close(); this.retry(); } }, 12000);
-    conn.on('open', () => {
+    conn.on('open', async () => {
       clearTimeout(timer);
       this.everConnected = true;
       this.onStatus('ok', 'Conectado');
-      conn.send({ t: 'hello', ...this.hello });
+      const h = typeof this.hello === 'function' ? await this.hello() : this.hello;
+      conn.send({ t: 'hello', ...h });
     });
-    conn.on('data', d => this.onMessage(d));
+    conn.on('data', d => {
+      if (d && d.t === 'denied') { this.destroy(); this.onFail(d.reason || 'Entrada recusada pelo Mestre.'); return; }
+      this.onMessage(d);
+    });
     conn.on('close', () => { clearTimeout(timer); if (!this.closed) { this.onStatus('bad', 'Conexão perdida, reconectando…'); this.retry(); } });
     conn.on('error', () => {});
   }

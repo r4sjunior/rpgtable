@@ -29,6 +29,17 @@ Mesa virtual de RPG **grátis**, **em português** e **sem servidor**. O Mestre 
 
 > A aba do Mestre precisa ficar aberta durante a sessão, porque é ela que hospeda a mesa. Se cair, basta reabrir com "Continuar a campanha salva": a sala volta com o mesmo código e os jogadores reconectam sozinhos.
 
+## Login (Clerk)
+
+No site publicado na Vercel, é preciso entrar com uma conta (e-mail ou Google) via [Clerk](https://clerk.com), integrado pelo Marketplace da Vercel.
+
+- `api/config.js` entrega ao navegador a chave publicável (`NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`).
+- Quando alguém entra na sala, o navegador do Mestre envia o token de sessão dessa pessoa para `api/verify.js`. A função confere a assinatura com as chaves públicas do Clerk (JWKS), o emissor, a validade e a origem, e devolve o ID da conta. Quem não tem sessão válida é recusado.
+- A identidade de cada jogador na mesa é o ID da conta: tokens, fichas e permissões acompanham a pessoa em qualquer aparelho, e ninguém consegue se passar por outro jogador.
+- Sem a chave (rodando com um servidor estático local, ou no espelho do GitHub Pages), a mesa funciona no modo convidado, sem login.
+
+Variáveis na Vercel (criadas automaticamente por `vercel integration add clerk`): `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` e `CLERK_SECRET_KEY`. Para testar o login localmente, use `vercel dev`.
+
 ## Como funciona a conexão
 
 - O site é 100% estático (HTML, CSS e JS puro, sem build), hospedado de graça no GitHub Pages.
@@ -38,7 +49,7 @@ Mesa virtual de RPG **grátis**, **em português** e **sem servidor**. O Mestre 
 
 ## Rodar localmente
 
-Qualquer servidor estático serve:
+Com login: `vercel dev` (depois de `vercel link` e `vercel env pull`). Sem login, qualquer servidor estático serve:
 
 ```bash
 npx serve .

@@ -16,11 +16,20 @@
 <section id="lobby">
   <div class="lobby-card">
     <h1><span class="logo">🎲</span> Mesa Livre</h1>
-    <p class="sub">Mesa virtual de RPG grátis e em português. Não precisa de cadastro nem de servidor: os jogadores se conectam direto entre os navegadores.</p>
+    <p class="sub">Mesa virtual de RPG grátis e em português. A partida roda direto entre os navegadores, sem servidor de jogo no meio.</p>
 
-    <div class="row">
-      <label>Seu nome <input id="lb-name" maxlength="24" placeholder="Ex.: Aventureira"></label>
+    <div id="lb-loading" class="hint">Carregando…</div>
+
+    <div id="lb-auth" hidden>
+      <p class="sub">Entre com sua conta para jogar. Seus tokens e fichas ficam ligados a ela, então você continua de onde parou em qualquer aparelho.</p>
+      <div id="lb-signin"></div>
+    </div>
+
+    <div id="lb-main" hidden>
+    <div class="row" style="align-items:center">
+      <label>Seu nome na mesa <input id="lb-name" maxlength="24" placeholder="Ex.: Aventureira"></label>
       <label style="flex:0">Cor <input id="lb-color" type="color" value="#e0a43a"></label>
+      <div id="lb-user" style="flex:0"></div>
     </div>
 
     <div class="lobby-actions">
@@ -36,6 +45,7 @@
         <input id="lb-code" maxlength="6" placeholder="CÓDIGO" class="code-input" autocomplete="off">
         <button id="lb-join" class="primary">Entrar na sala</button>
       </div>
+    </div>
     </div>
     <p id="lb-status" class="status"></p>
     <div class="features">
@@ -78,6 +88,7 @@
     <span id="net-status" class="pill">…</span>
     <span id="scene-label" class="pill"></span>
     <label class="inline gm-only small-check" title="Ver a cena com a visão dos tokens selecionados (ou de todos os jogadores)"><input type="checkbox" id="gm-preview"> Ver como jogador</label>
+    <span id="user-btn"></span>
   </div>
 
   <div id="token-panel" hidden></div>

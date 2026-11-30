@@ -608,7 +608,7 @@ export function initUI(app) {
     const online = new Set(app.online());
     const list = Object.entries(S().players);
     $('#player-list').innerHTML = list.map(([cid, p]) => `
-      <div class="item"><span class="dot" style="--c:${esc(p.color)}"></span>
+      <div class="item">${p.image ? `<img src="${esc(p.image)}" alt="" style="width:26px;height:26px;border-radius:50%;object-fit:cover;outline:2px solid ${esc(p.color)}">` : `<span class="dot" style="--c:${esc(p.color)}"></span>`}
       <span class="grow">${esc(p.name)} ${cid === S().gmCid ? '<span class="tag">Mestre</span>' : ''} ${cid === me.cid ? '<span class="tag">você</span>' : ''}</span>
       <span class="tag" style="color:${online.has(cid) ? 'var(--ok)' : 'var(--muted)'}">${online.has(cid) ? 'online' : 'offline'}</span></div>`).join('');
   }

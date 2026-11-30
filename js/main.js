@@ -4,6 +4,7 @@ import { applyOp, canDo, newCampaign, viewFor, chatVisible, journalVisible, uid 
 import { idbGet, idbSet, lsGet, lsSet } from './store.js';
 import { createBoard } from './board.js';
 import { initUI, $, $$ } from './ui.js';
+import { initAuth, authEnabled, currentUser, displayName, sessionToken, onAuthChange, mountSignIn, unmountSignIn, mountUserButton, verifyPlayer } from './auth.js';
 
 const params = new URLSearchParams(location.search);
 const me = {
@@ -44,8 +45,30 @@ const app = {
 };
 window.mesa = app; // útil para depurar pelo console
 
+// ---------------- LOGIN (Clerk) ----------------
+try { await initAuth(); } catch (e) { console.warn('login indisponível', e); }
+$('#lb-loading').hidden = true;
+
+function applyUser(u) {
+  if (!authEnabled()) { $('#lb-main').hidden = false; return; }
+  if (!u) {
+    $('#lb-main').hidden = true; $('#lb-auth').hidden = false;
+    mountSignIn($('#lb-signin'));
+    return;
+  }
+  unmountSignIn($('#lb-signin'));
+  $('#lb-auth').hidden = true; $('#lb-main').hidden = false;
+  me.cid = 'u_' + u.id;              // identidade estável: a mesma conta em qualquer aparelho
+  me.image = u.imageUrl || null;
+  if (!me.name || lsGet('ml.nameFromAccount', true)) { me.name = displayName(u).slice(0, 24); $('#lb-name').value = me.name; }
+  if (!$('#lb-user').childElementCount) mountUserButton($('#lb-user'));
+}
+applyUser(currentUser());
+onAuthChange(u => { if ($('#app').hidden) applyUser(u); else if (!u) location.href = location.pathname; });
+
 // ---------------- LOBBY ----------------
 $('#lb-name').value = me.name;
+$('#lb-name').addEventListener('input', () => lsSet('ml.nameFromAccount', false));
 $('#lb-color').value = me.color;
 if (params.get('sala')) $('#lb-code').value = params.get('sala').toUpperCase();
 $('#lb-code').addEventListener('input', e => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); });
@@ -53,6 +76,7 @@ $('#lb-code').addEventListener('keydown', e => { if (e.key === 'Enter') $('#lb-j
 
 function lobbyStatus(t) { $('#lb-status').textContent = t; }
 function readIdentity() {
+  if (authEnabled() && !currentUser()) { lobbyStatus('Entre com sua conta primeiro.'); return false; }
   const name = $('#lb-name').value.trim();
   if (!name) { lobbyStatus('Digite seu nome primeiro.'); $('#lb-name').focus(); return false; }
   me.name = name; me.color = $('#lb-color').value;
@@ -66,7 +90,8 @@ $('#lb-host').onclick = async () => {
   let saved = $('#lb-resume').checked ? await idbGet('campaign') : null;
   S = saved && saved.scenes ? saved : newCampaign();
   S.gmCid = me.cid;
-  S.players[me.cid] = { name: me.name, color: me.color, gm: true };
+  S.players[me.cid] = { name: me.name, color: me.color, gm: true, image: me.image || null };
+  S.authRequired = authEnabled();
   let code = $('#lb-resume').checked && lsGet('ml.hostCode', null);
   if (!code) code = randomCode();
   lsSet('ml.hostCode', code);
@@ -87,6 +112,15 @@ $('#lb-join').onclick = () => {
 function startHost(code) {
   host = new Host({
     code,
+    // com login ativo, só entra quem tem sessão válida no Clerk (conferida no servidor)
+    verify: async hello => {
+      const base = { name: hello.name, color: hello.color };
+      if (!authEnabled()) return { ...base, cid: String(hello.cid || '').slice(0, 40) };
+      if (!hello.token) throw new Error('Esta sala exige login. Entre com sua conta e tente de novo.');
+      const u = await verifyPlayer(hello.token);
+      if ('u_' + u.userId === me.cid) throw new Error('Você já é o Mestre desta sala (em outra aba).');
+      return { ...base, cid: 'u_' + u.userId, name: hello.name || u.name, image: u.image || null };
+    },
     onStatus: (lvl, txt) => {
       setNet(lvl, txt);
       if (lvl === 'ok' && $('#app').hidden) enterApp(code);
@@ -96,11 +130,11 @@ function startHost(code) {
     onJoin: (cid, hello) => {
       const isNew = !S.players[cid];
       const name = String(hello.name || 'Jogador').slice(0, 24), color = /^#[0-9a-f]{6}$/i.test(hello.color) ? hello.color : '#3fa7a0';
-      applyLocal({ type: 'player.update', cid, patch: { name, color, gm: false } });
+      applyLocal({ type: 'player.update', cid, patch: { name, color, gm: false, image: hello.image || null } });
       host.send(cid, { t: 'welcome', state: viewFor(S, cid), you: cid });
       // imagens em mensagens separadas (a biblioteca fatia as grandes)
       for (const [id, data] of Object.entries(S.assets)) host.send(cid, { t: 'op', op: { type: 'asset.add', id, data } });
-      broadcastOp({ type: 'player.update', cid, patch: { name, color, gm: false } }, cid);
+      broadcastOp({ type: 'player.update', cid, patch: { name, color, gm: false, image: hello.image || null } }, cid);
       updateOnline();
       postSystem(`${name} ${isNew ? 'chegou à mesa' : 'voltou'} 👋`);
     },
@@ -171,9 +205,12 @@ window.addEventListener('beforeunload', () => { if (me.gm && S) idbSet('campaign
 function startClient(code) {
   client = new Client({
     code,
-    hello: { cid: me.cid, name: me.name, color: me.color },
+    hello: async () => ({ cid: me.cid, name: me.name, color: me.color, token: await sessionToken() }),
     onStatus: (lvl, txt) => setNet(lvl, txt),
-    onFail: txt => { lobbyStatus(txt); $('#lb-join').disabled = false; client = null; },
+    onFail: txt => {
+      if (!$('#app').hidden) { alert(txt); location.href = location.pathname; return; }
+      lobbyStatus(txt); $('#lb-join').disabled = false; client = null;
+    },
     onMessage: d => {
       if (!d || typeof d !== 'object') return;
       switch (d.t) {
@@ -267,6 +304,7 @@ function enterApp(code) {
   $('#room-label').textContent = (me.gm ? '🧙 Sala ' : '🗡️ Sala ') + code;
   history.replaceState(null, '', '?sala=' + code);
 
+  if (authEnabled()) mountUserButton($('#user-btn'));
   ui = initUI(app);
   board = createBoard($('#board'), app);
   app.board = board;
