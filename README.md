@@ -2,7 +2,7 @@
 
 Mesa virtual de RPG **grátis**, **em português** e **sem servidor**. O Mestre abre uma sala no navegador, passa o código e os jogadores entram pelo celular ou pelo computador. A conexão é P2P via WebRTC, direto entre os navegadores: rápida e sem custo.
 
-**Jogar:** https://r4sjunior.github.io/rpgtable/
+**Jogar:** https://rpgtable-tau.vercel.app/ (espelho no GitHub Pages: https://r4sjunior.github.io/rpgtable/)
 
 ## Recursos
 
@@ -48,7 +48,8 @@ python -m http.server 8080
 
 ## Publicar o seu
 
-Faça um fork e ative **Settings → Pages → Source: GitHub Actions**. O workflow em `.github/workflows/pages.yml` publica a cada push na `main`.
+- **Vercel**: importe o repositório em vercel.com/new. O `vercel.json` já está pronto (sem build) e cada push na `main` publica sozinho.
+- **GitHub Pages**: ative **Settings → Pages → Source: GitHub Actions**. O workflow em `.github/workflows/pages.yml` publica a cada push na `main`.
 
 ## Licença
 
